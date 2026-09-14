@@ -15,7 +15,7 @@ pass=0; fail=0; declare -a FAILED
 # Embedding models (need --embeddings; tested via /v1/embeddings)
 EMBED_MODELS=" bge-m3 nomic-embed-text "
 # Vision models (load with matching .mmproj.gguf)
-VISION_MODELS=" moondream qwen3.8-27b huihui-qwen3.6-27b-abliterated-mtp huihui-qwen3.6-35b-a3b-claude-4.7-opus-abliterated-mtp "
+VISION_MODELS=" moondream qwen3.8-27b huihui-qwen3.8-27b-abliterated "
 
 is_in() { case "$2" in *" $1 "*) return 0;; esac; return 1; }
 
@@ -109,7 +109,7 @@ curl -s --max-time 120 "http://127.0.0.1:9292/v1/embeddings" \
   -d '{"model":"bge-m3","input":"warm"}' >/dev/null 2>&1 || true
 curl -s --max-time 120 "http://127.0.0.1:9292/v1/chat/completions" \
   -H 'Content-Type: application/json' \
-  -d '{"model":"qwen2.5-coder-1.5b-base","messages":[{"role":"user","content":"ok"}],"max_tokens":1}' >/dev/null 2>&1 || true
+  -d '{"model":"qwen3.5-2b","messages":[{"role":"user","content":"ok"}],"max_tokens":1}' >/dev/null 2>&1 || true
 
 echo ""
 echo -e "  ${GREEN}$pass passed${NC}, ${RED}$fail failed${NC}"

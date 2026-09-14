@@ -5,13 +5,11 @@
 # Native on host:
 #   llama-swap → http://localhost:9292  (llama.cpp GGUF models, OpenAI API,
 #                                        hot-swaps on demand, unloads after 5m)
-#   MLX-LM     → http://localhost:5001  (MLX models, auto-starts via LaunchAgent)
 #
 # Start:   docker compose up -d
 # Stop:    docker compose down
 # Status:  ./status.sh
 # Logs:    docker compose logs -f [service]
-# MLX log: /tmp/mlx-server.log
 #
 # UIs:
 #   Open WebUI   → http://localhost:3000
@@ -171,17 +169,18 @@ services:
       - open-webui-data:/app/backend/data
     environment:
       # ── Local LLM backends (OpenAI-compatible) ──────────────────────────
-      # Ollama is gone. Chat + embeddings now come from llama-swap (llama.cpp)
-      # and MLX, both over the OpenAI API. URLS/KEYS are ';'-separated and
-      # paired by index (MLX = index 0, llama-swap = index 1).
+      # Ollama is gone (2026-06) and so is the MLX-LM server (2026-09-14: one
+      # request since July, and a second memory manager could co-load with an
+      # 18 GB GGUF). Chat + embeddings all come from llama-swap (llama.cpp)
+      # over the OpenAI API. URLS/KEYS are ';'-separated and paired by index.
       - ENABLE_OLLAMA_API=false
       - ENABLE_OPENAI_API=true
-      - OPENAI_API_BASE_URLS=http://host.docker.internal:5001/v1;http://host.docker.internal:9292/v1
-      - OPENAI_API_KEYS=mlx-local;llama-swap-local
+      - OPENAI_API_BASE_URLS=http://host.docker.internal:9292/v1
+      - OPENAI_API_KEYS=llama-swap-local
       - ENABLE_WEB_SEARCH=true
       - WEB_SEARCH_ENGINE=searxng
       - SEARXNG_QUERY_URL=http://searxng:8080/search
-      # Tuned for M4 Max + 48GB. With 32K-context MLX models, skip the
+      # Tuned for M4 Max + 48GB. With 32K-context chat models, skip the
       # embed-then-retrieve hop and dump search results straight into context.
       - WEB_SEARCH_RESULT_COUNT=8
       - WEB_SEARCH_CONCURRENT_REQUESTS=8
@@ -235,8 +234,8 @@ services:
       # that pure cosine misses. Negligible cost since bge-m3 produces both
       # vectors in a single pass.
       - ENABLE_RAG_HYBRID_SEARCH=true
-      # (OpenAI backends are configured above via OPENAI_API_BASE_URLS — the
-      # MLX server on :5001 and llama-swap on :9292.)
+      # (The OpenAI backend is configured above via OPENAI_API_BASE_URLS —
+      # llama-swap on :9292.)
       - ENABLE_MODEL_FILTER=false
       # false = read config from THIS file on every boot (config-as-code), so
       # edits to the env above always take effect. With =true, Open WebUI bakes
@@ -251,11 +250,12 @@ services:
       # web search pays a big-model prefill just to rewrite the query. Point
       # TASK_MODEL_EXTERNAL at a small fast model to make these cheap.
       #
-      # qwen2.5-coder-1.5b-base (940MB) is pinned always-on in llama-swap (its
-      # own group, ttl 0), so title/tag/query generation never evicts the
-      # active chat model. The id is the llama-swap model key (hyphens, not the
-      # old Ollama "name:tag" form). Bump if you find a small Qwen3 chat variant.
-      - TASK_MODEL_EXTERNAL=qwen2.5-coder-1.5b-base
+      # qwen3.5-2b (Qwen3.5-2B instruct, Q5_K_M, 1.4GB, thinking disabled) is
+      # pinned always-on in llama-swap (its own group, ttl 0), so title/tag/
+      # query generation never evicts the active chat model. The id is the
+      # llama-swap model key. Replaced qwen2.5-coder-1.5b-base (a base model —
+      # it completed the title prompt instead of following it) on 2026-09-14.
+      - TASK_MODEL_EXTERNAL=qwen3.5-2b
       # Alternative: disable auto-generation entirely if you don't use it.
       # - ENABLE_TITLE_GENERATION=false
       # - ENABLE_TAGS_GENERATION=false
@@ -326,7 +326,6 @@ services:
       - WHISPER_URL=http://faster-whisper:8000
       - TTS_URL=http://openedai-speech:8000
       - LLAMASWAP_URL=http://host.docker.internal:9292
-      - MLX_URL=http://host.docker.internal:5001
       - TOOLS_UI_URL=http://host.docker.internal:5005
       - MCP_FS_URL=http://host.docker.internal:8901
       - OPEN_TERMINAL_URL=http://open-terminal:8000

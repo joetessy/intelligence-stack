@@ -41,14 +41,3 @@ export interface OllamaModel {
 export interface OllamaTagsResponse {
   models: OllamaModel[]
 }
-
-export interface MLXModel {
-  id: string
-  object: string
-  created: number
-}
-
-export interface MLXModelsResponse {
-  object: string
-  data: MLXModel[]
-}

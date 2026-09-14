@@ -85,7 +85,7 @@ cmd_list() {
     printf "  %-54s ${c_dim}%-8s${c_n} %b\n" "$s" "$tag" "$mark"
   done < <(list_stems)
   [[ $up -eq 1 ]] || echo -e "  ${c_y}(llama-swap not reachable — load states unknown)${c_n}"
-  echo -e "${c_dim}unsupported = Ollama-fork-only arch; qwen3.6 is available via MLX/Open WebUI.${c_n}"
+  echo -e "${c_dim}unsupported = Ollama-fork-only arch (needs a newer llama.cpp or an upstream GGUF).${c_n}"
 }
 
 cmd_ps() {
@@ -194,7 +194,6 @@ PROMPT="${PROMPT_PARTS[*]:-}"
 
 if is_unsupported "$MODEL"; then
   echo -e "${c_y}$MODEL${c_n} uses an architecture upstream llama.cpp can't load yet" >&2
-  [[ "$MODEL" == qwen3.6 ]] && echo "  → qwen3.6 is available in Open WebUI via the MLX backend (:5001)." >&2
   echo "  → Retry after a future 'brew upgrade llama.cpp', or pull an upstream GGUF." >&2
   exit 2
 fi

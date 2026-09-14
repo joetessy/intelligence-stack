@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# =============================================================================
+# check-qwen3.8-abliterated — has a TRUSTED abliteration of Qwen3.8-27B landed?
+#
+# Watches huihui-ai (source of the stack's current abliterated Qwen3.6 models)
+# plus mlabonne and failspy. The day-one Qwen3.8 abliterations from
+# zero-track-record accounts (0bserverx, JonathanColetti, ...) are deliberately
+# NOT checked: modified weights from unknown uploaders don't go on this stack.
+#
+#   ./bin/check-qwen3.8-abliterated      exit 0 = a trusted abliteration exists
+# =============================================================================
+set -euo pipefail
+
+c_g=$'\033[0;32m'; c_y=$'\033[0;33m'; c_n=$'\033[0m'
+
+api() { curl -sf --max-time 20 "https://huggingface.co/api/models?$1&limit=100"; }
+
+echo "Checking trusted abliterators for Qwen3.8..."
+
+found=0
+for org in huihui-ai mlabonne failspy; do
+  ids=$(api "author=$org&search=Qwen3.8" | grep -oE "\"$org/[^\"]*\"" | tr -d '"' | sort -u || true)
+  [[ -n "$ids" ]] && { found=1; echo -e "${c_g}$org:${c_n}"; sed 's/^/  /' <<<"$ids"; }
+done
+
+if [[ $found -eq 0 ]]; then
+  echo -e "${c_y}Not yet.${c_n} huihui-ai usually ships within days-weeks of a Qwen release."
+  exit 1
+fi
+
+cat <<'EOF'
+
+Swap-in steps (mirrors the qwen3.8-27b setup):
+  1. download the abliterated GGUF (+ .mmproj.gguf if it's the vision variant)
+     to ~/models/, named <stem>.gguf / <stem>.mmproj.gguf
+  2. add a model entry in llama-swap/config.yaml (copy the qwen3.8-27b block);
+     retire the huihui-qwen3.6 entry it replaces
+  3. launchctl kickstart -k gui/$(id -u)/com.intelligence-stack.llama-swap
+  4. ./verify-models.sh
+EOF

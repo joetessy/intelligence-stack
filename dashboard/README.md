@@ -2,7 +2,7 @@
 
 Local health-check dashboard for the Intelligence Stack. Polls each backing
 service every 10 s and shows online state, latency, and the list of available
-Ollama + MLX models.
+llama-swap models.
 
 Reachable at **http://localhost:3001** when the stack is up.
 
@@ -14,11 +14,10 @@ Reachable at **http://localhost:3001** when the stack is up.
 - **MCP server health** (`GET /api/mcp-health/[id]`) — same idea but lenient:
   any HTTP response means the supergateway is listening (MCP itself lives at
   `/mcp`, not `/`, so non-2xx replies are normal).
-- **Ollama models** (`GET /api/models`) — proxies `GET ${OLLAMA_URL}/api/tags`.
-- **MLX models** (`GET /api/mlx-models`) — proxies `GET ${MLX_URL}/v1/models`.
+- **Models** (`GET /api/models`) — proxies `GET ${LLAMASWAP_URL}/v1/models`.
 
-Service URLs are read from env vars (`OPEN_WEBUI_URL`, `OLLAMA_URL`,
-`MLX_URL`, etc.) with safe localhost defaults — see `lib/services.ts`.
+Service URLs are read from env vars (`OPEN_WEBUI_URL`, `LLAMASWAP_URL`,
+etc.) with safe localhost defaults — see `lib/services.ts`.
 
 ## Stack
 

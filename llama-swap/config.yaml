@@ -17,6 +17,30 @@
 #   ttl: 300 (globalTTL)     ← Ollama's 5-minute keep_alive
 #   bge-m3 + task model pinned (ttl 0, persistent group) ← pin-embeddings.sh
 #
+# Speed (2026-09-14, all numbers b10360 on M4 Max 48 GB):
+#   --spec-type ngram-mod    Model-free speculative decoding: drafts from
+#                            n-grams already in the context, verified by the
+#                            model — lossless, nothing to download, no cost
+#                            when nothing matches. Pays off whenever the answer
+#                            repeats the prompt (code edits, rewrites, RAG
+#                            quotes, tool results echoed back):
+#                              qwen3-coder-30b-a3b  rename-a-symbol task
+#                                88.9 → 308 tok/s (91% of drafts accepted)
+#                              qwen3.8-27b  same task 20 → 75 tok/s;
+#                                free-form prose unchanged (20.4 vs 20.3)
+#   MTP speculative decoding on qwen3.8-27b was TESTED AND REJECTED. The
+#   ggml-org MTP head (mtp-Qwen3.8-27B-Q4_0.gguf + --spec-type draft-mtp) gave
+#   13.3 tok/s at the default 3 drafts, 17.3 at 2, 21.0 at 1 with p-min 0.6 —
+#   against 20.3 tok/s plain (b10360, 600-token answer, thinking off). The
+#   hybrid Gated-DeltaNet layers make multi-token verification cost nearly
+#   per-token on Metal, so the drafts don't pay for themselves. Re-test after
+#   a llama.cpp upgrade before re-adding.
+#   -np 4                    The pipeline model gets parallel slots: batched
+#                            decode is nearly free on bandwidth-bound hardware,
+#                            and queued requests were hitting client 60 s
+#                            timeouts. --ctx-size is split across slots, so it
+#                            is raised to match. Chat models stay at 1 slot.
+#
 # NOTE: --listen is a CLI flag (set in the .plist), NOT a config key.
 # =============================================================================
 
@@ -84,15 +108,23 @@ models:
     ttl: 0
 
   # ── Task model (pinned; small, drives title/tag/search-query generation) ──
-  "qwen2.5-coder-1.5b-base":
+  # Qwen3.5-2B instruct (Q5_K_M, 1.4 GB). Replaced qwen2.5-coder-1.5b-base on
+  # 2026-09-14: that was a *base* (non-instruct) coder, so Open WebUI's title /
+  # tag / search-query prompts were being completed rather than followed.
+  # enable_thinking=false turns off Qwen3.5's default chain-of-thought at the
+  # template level — a title needs no thinking, and otherwise the whole token
+  # budget goes to reasoning_content and `content` comes back empty
+  # (--reasoning-budget 0 does NOT stop it with this template; tested).
+  "qwen3.5-2b":
     macros:
       default_ctx: 4096
     cmd: |
       ${server-chat}
-      -m ${models_dir}/qwen2.5-coder-1.5b-base.gguf
+      -m ${models_dir}/qwen3.5-2b.gguf
+      --chat-template-kwargs '{"enable_thinking":false}'
       --load-mode mmap+mlock
-    name: "Qwen2.5-Coder 1.5B (task model)"
-    description: "Cheap model for Open WebUI title/tag/query generation"
+    name: "Qwen3.5 2B (task model)"
+    description: "Cheap instruct model for Open WebUI title/tag/query generation"
     ttl: 0
 
   # ── Chat models (swap on demand, 5-min idle unload via globalTTL) ─────────
@@ -109,27 +141,25 @@ models:
       ${server-chat}
       -m ${models_dir}/qwen3.8-27b.gguf
       --mmproj ${models_dir}/qwen3.8-27b.mmproj.gguf
+      --spec-type ngram-mod
     name: "Qwen3.8 27B (chat + vision)"
     description: "Flagship dense 27B VL — thinking mode, tool calling, image/video understanding"
 
-  "llama3.1-8b":
-    cmd: |
-      ${server-chat}
-      -m ${models_dir}/llama3.1-8b.gguf
-    name: "Llama 3.1 8B"
-
-  "deepseek-r1-14b":
-    cmd: |
-      ${server-chat}
-      -m ${models_dir}/deepseek-r1-14b.gguf
-    name: "DeepSeek-R1-Distill-Qwen 14B"
-    description: "Distill of R1 into Qwen-14B — NOT the 671B DeepSeek-R1"
-
+  # Batch workhorse for the Prisoners pipeline (LLM_CHAT_MODEL): 4 parallel
+  # slots so concurrent pipeline requests decode together instead of queueing.
+  # NOTE --ctx-size is the TOTAL and is split across slots (verified via
+  # /props): 32768 / 4 = 8192 per slot, enough for a roundup post + the 3072-
+  # token JSON answer. q8_0 KV for this 7B is ~2 GB at 32K total. A single
+  # sequential client is not slowed by the extra slots.
   "command-r7b-arabic":
+    macros:
+      default_ctx: 32768
     cmd: |
       ${server-chat}
       -m ${models_dir}/command-r7b-arabic.gguf
+      -np 4
     name: "Command-R7B Arabic"
+    description: "Arabic-tuned 7B — pipeline model, 4 parallel slots"
 
   # ── Agentic coding model (MoE, tool-calling, 32K context) ─────────────────
   # Purpose-built for coding agents (Aider / Cline / Continue). The model-level
@@ -141,6 +171,7 @@ models:
     cmd: |
       ${server-chat}
       -m ${models_dir}/qwen3-coder-30b-a3b.gguf
+      --spec-type ngram-mod
     name: "Qwen3-Coder 30B-A3B (agentic coding)"
     description: "MoE coder for Aider/Cline — native tool-calling, 32K context"
 
@@ -151,24 +182,23 @@ models:
   # produces broken output. The file remains in ~/models; for proper use run it
   # directly:  llama-mtmd-cli -m ~/models/moondream.gguf \
   #              --mmproj ~/models/moondream.mmproj.gguf --image PIC -p "describe"
-  "huihui-qwen3.6-27b-abliterated-mtp":
+  # Replaced both huihui Qwen3.6 abliterated models (27B vision + 35B-A3B)
+  # on 2026-08-16. Their GGUFs remain in ~/models until deleted.
+  "huihui-qwen3.8-27b-abliterated":
+    macros:
+      default_ctx: 32768
     cmd: |
       ${server-chat}
-      -m ${models_dir}/huihui-qwen3.6-27b-abliterated-mtp.gguf
-      --mmproj ${models_dir}/huihui-qwen3.6-27b-abliterated-mtp.mmproj.gguf
-    name: "Huihui Qwen3.6 27B abliterated (vision)"
-
-  "huihui-qwen3.6-35b-a3b-claude-4.7-opus-abliterated-mtp":
-    cmd: |
-      ${server-chat}
-      -m ${models_dir}/huihui-qwen3.6-35b-a3b-claude-4.7-opus-abliterated-mtp.gguf
-      --mmproj ${models_dir}/huihui-qwen3.6-35b-a3b-claude-4.7-opus-abliterated-mtp.mmproj.gguf
-    name: "Huihui Qwen3.6 35B-A3B abliterated (vision)"
+      -m ${models_dir}/huihui-qwen3.8-27b-abliterated.gguf
+      --mmproj ${models_dir}/huihui-qwen3.8-27b-abliterated.mmproj.gguf
+      --spec-type ngram-mod
+    name: "Huihui Qwen3.8 27B abliterated (vision)"
+    description: "Abliterated Qwen3.8-27B VL — huihui-ai, replaces both 3.6 abliterated models"
 
   # ── EXCLUDED — Ollama-fork-only architectures ─────────────────────────────
   # These GGUFs were converted by Ollama's vendored ggml fork and use newer
   # multimodal architectures that upstream llama.cpp b9650 cannot load yet:
-  #   qwen3.6                  → arch qwen35moe (vision)  — also served by MLX :5001
+  #   qwen3.6                  → arch qwen35moe (vision)
   #   gemma-4-abliterated-e2b  → arch gemma4 (vision+audio) — no upstream support yet
   # Files remain in ~/models. Re-enable after a future `brew upgrade llama.cpp`
   # adds support, or by pulling an upstream-converted GGUF.
@@ -186,23 +216,20 @@ routing:
           members:
             - "bge-m3"
             - "nomic-embed-text"
-            - "qwen2.5-coder-1.5b-base"
+            - "qwen3.5-2b"
         # One chat/vision model at a time; does NOT unload the always-on group.
         "chat":
           swap: true
           exclusive: false
           members:
             - "qwen3.8-27b"
-            - "llama3.1-8b"
-            - "deepseek-r1-14b"
             - "command-r7b-arabic"
             - "qwen3-coder-30b-a3b"
-            - "huihui-qwen3.6-27b-abliterated-mtp"
-            - "huihui-qwen3.6-35b-a3b-claude-4.7-opus-abliterated-mtp"
+            - "huihui-qwen3.8-27b-abliterated"
 
 hooks:
   on_startup:
     # Warm the constantly-used pinned models so RAG and title-gen are instant.
     preload:
       - "bge-m3"
-      - "qwen2.5-coder-1.5b-base"
+      - "qwen3.5-2b"

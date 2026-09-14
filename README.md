@@ -18,7 +18,6 @@ A fully self-hosted, offline-capable AI stack on Apple Silicon. No accounts, no 
   vision). llama-swap serves them on http://localhost:9292 over the OpenAI API
   and hot-swaps them on demand; what's served is declared in
   `llama-swap/config.yaml`.
-- Python 3.13+ with `mlx-lm` installed (`pip install mlx-lm`)
 
 ## Setup
 
@@ -30,8 +29,8 @@ cp .env.example .env
 # 2. Start Docker services
 docker compose up -d
 
-# 3. MLX-LM and llama-swap start automatically via LaunchAgents
-#    Manual: ./mlx-server.sh  |  launchctl load ~/Library/LaunchAgents/com.intelligence-stack.llama-swap.plist
+# 3. llama-swap starts automatically via its LaunchAgent
+#    Manual: launchctl load ~/Library/LaunchAgents/com.intelligence-stack.llama-swap.plist
 
 # 4. Open http://localhost:3000 and create an admin account
 
@@ -58,7 +57,7 @@ The dashboard is at **http://localhost:3001**.
 | | |
 |---|---|
 | ![Open WebUI](docs/webui.png) | ![Dashboard](docs/dashboard.png) |
-| **Open WebUI** — chat interface with all local models (llama.cpp + MLX) | **Dashboard** — live service health at a glance |
+| **Open WebUI** — chat interface with all local models (llama.cpp) | **Dashboard** — live service health at a glance |
 | ![SearXNG](docs/searchxng.png) | ![Status](docs/status_command.png) |
 | **SearXNG** — self-hosted metasearch with category tabs | **`./status.sh`** — terminal health check |
 
@@ -81,7 +80,6 @@ Docker:
   Dashboard (3001)   health monitor + model browser
 
 Native on host:
-  MLX-LM (5001)       Apple Silicon inference (OpenAI-compatible API)
   llama-swap (9292)   llama.cpp GGUF models + embeddings (bge-m3), hot-swapped
                       on demand behind one OpenAI-compatible endpoint
   Tools UI (5005)     OCR web UI (Gradio) — also converts sheet music to MuseScore
@@ -101,7 +99,6 @@ Optional (host-native):
 | [Faster-Whisper](https://github.com/fedirz/faster-whisper-server) | Local speech-to-text | 8765 |
 | [openedai-speech](https://github.com/matatonic/openedai-speech) | Local Piper-based text-to-speech | 8880 |
 | [Open Terminal](https://github.com/open-webui/open-terminal) | Web-based terminal with shell access | 8888 |
-| [MLX-LM](https://github.com/ml-explore/mlx-lm) | Apple Silicon optimized inference (OpenAI-compatible API) | 5001 |
 | [llama.cpp](https://github.com/ggml-org/llama.cpp) + [llama-swap](https://github.com/mostlygeek/llama-swap) | GGUF model inference + embeddings, multi-model hot-swap | 9292 |
 | Tools UI | OCR web UI (Gradio) + Finder Quick Actions | 5005 |
 
@@ -162,17 +159,47 @@ ask your question.
 
 ---
 
-## MLX-LM
+## Models (llama-swap)
 
-MLX-LM runs as a native server on port 5001, providing an OpenAI-compatible API optimized for Apple Silicon. It dynamically swaps models based on the request — only one model is loaded in memory at a time.
+`llama-swap/config.yaml` is the source of truth for what is served on :9292.
+One chat model is loaded at a time; idle chat models unload after 5 minutes
+(`globalTTL: 300`). The embedding model (`bge-m3`) and the small task model
+(`qwen3.5-2b`, which generates chat titles, tags and search queries for Open
+WebUI) are pinned always-on so they never wait for a load and are never
+evicted by a chat model.
 
-Open WebUI connects to it as an OpenAI-compatible backend alongside llama-swap (llama.cpp). Both appear in the model selector — MLX models are prefixed with `mlx-community/`. Models are downloaded on first use and cached in `~/.cache/huggingface/hub/`.
+| Model | Use |
+|-------|-----|
+| `qwen3.8-27b` | Flagship: chat, vision, tool calling, thinking. ~20 tok/s |
+| `huihui-qwen3.8-27b-abliterated` | Same model, abliterated |
+| `qwen3-coder-30b-a3b` | MoE coder for agents — 3B active, ~90 tok/s |
+| `command-r7b-arabic` | Arabic 7B for the Prisoners pipeline, 4 parallel slots |
+| `bge-m3`, `nomic-embed-text` | Embeddings |
 
-Edit `mlx-server.sh` to change the default model or server options. The LaunchAgent starts the server automatically on login.
+### Speculative decoding
+
+The chat and coder models run with `--spec-type ngram-mod`: llama.cpp drafts
+tokens from n-grams already in the context and verifies them in one pass. The
+output is identical to plain decoding; the cost when nothing matches is nil.
+It pays off whenever the answer repeats the prompt — code edits, rewrites,
+quoted RAG passages, tool results echoed back. Measured on this machine
+(llama.cpp b10360, M4 Max 48 GB): the coder went from 89 to 308 tok/s on a
+rename-a-symbol task and the flagship from 20 to 75 tok/s on the same task;
+free-form prose was unchanged.
+
+The Qwen3.8 MTP draft head (`--spec-type draft-mtp`) was tested and rejected:
+13–21 tok/s against 20 plain, because multi-token verification through the
+hybrid Gated-DeltaNet layers is not cheap on Metal. Re-test after a llama.cpp
+upgrade.
 
 ### Memory management
 
-Apple Silicon uses unified memory shared between MLX and llama-swap. Large models cannot all run simultaneously. llama-swap unloads idle chat models after 5 minutes (`globalTTL: 300` in `llama-swap/config.yaml`) while keeping the embedding and task models pinned (the `always-on` group, `ttl: 0`). MoE (mixture-of-experts) models use significantly less memory than their parameter count suggests.
+Unified memory is shared by everything on the machine. Metal's working-set
+limit is about 36 GB of the 48 GB, so an 18 GB chat model plus the ~3 GB of
+pinned models leaves room for exactly one big model at a time — which is why
+`verify-models.sh` drains llama-swap before loading anything itself. MoE
+models use far less bandwidth than their parameter count suggests (the 30B
+coder runs at 3B-active speed).
 
 ---
 
@@ -246,18 +273,17 @@ Two point-and-click front-ends wrap the `ocr` and `sheet2mscz` CLIs:
 ## Coding agents (Aider / Cline / Continue)
 
 The local model endpoints are OpenAI-compatible, so any coding agent can drive
-them — no cloud, no API bills, fully offline. Two endpoints, two strengths:
+them — no cloud, no API bills, fully offline:
 
 - **llama-swap** — `http://localhost:9292/v1`, model `qwen3-coder-30b-a3b`
   (Qwen3-Coder 30B-A3B MoE). Tuned for agentic work: native **tool/function
-  calling** (`--jinja`) and a **32K** context. Best for tool-driven agents.
-- **MLX** — `http://localhost:5001/v1`, model `Qwen2.5-Coder-32B-Instruct-4bit`.
-  A strong dense coder; great with diff-based agents like Aider.
+  calling** (`--jinja`), a **32K** context, and n-gram speculative decoding
+  (edits that echo existing code decode at ~300 tok/s).
 
 **Aider** (CLI, git-native):
 
 ```bash
-export OPENAI_API_BASE=http://localhost:9292/v1   # or :5001/v1 for the MLX coder
+export OPENAI_API_BASE=http://localhost:9292/v1
 export OPENAI_API_KEY=local                         # any non-empty string
 aider --model openai/qwen3-coder-30b-a3b
 ```
@@ -280,7 +306,6 @@ work, a frontier model for the hard changes.
 | `.env.example` | Template for `.env` |
 | `docker-compose.yml` | Docker service definitions |
 | `searxng/settings.yml` | SearXNG engines, timeouts, proxy config |
-| `mlx-server.sh` | MLX-LM server startup script |
 | `llama-swap/config.yaml` | llama.cpp models served + hot-swap/pin policy — the source of truth for what's available on :9292 |
 | `bin/llm` | `ollama run`-style CLI (symlinked to `~/.local/bin/llm`) |
 | `ocr/` | Unlimited-OCR tool: `setup.sh` (Py3.12 venv + model), `ocr.py` (CLI), pinned `requirements.txt` |
@@ -289,7 +314,7 @@ work, a frontier model for the hard changes.
 | `migrate-ollama-gguf.py`, `verify-models.sh` | One-time Ollama→llama.cpp migration: clone GGUFs out of Ollama's blob store and verify they load |
 | `mcp-servers.sh` | MCP tool servers for Open WebUI (optional) |
 | `provision-webui.sh` | Registers MCP servers and Open Terminal with Open WebUI |
-| `com.intelligence-stack.*.plist` | LaunchAgent templates for mlx-server, llama-swap, mcp-servers, provision-webui, pin-embeddings |
+| `com.intelligence-stack.*.plist` | LaunchAgent templates for llama-swap, mcp-servers, provision-webui, pin-embeddings, tools-ui |
 | `status.sh` | Stack health dashboard |
 | `pin-embeddings.sh` | Warms `bge-m3` in llama-swap at login (pinning itself is declared in `llama-swap/config.yaml`) |
 | `backup.sh` | Snapshots open-webui-data volume + secrets to `~/Documents/intelligence-stack-backups/` |
@@ -306,7 +331,6 @@ work, a frontier model for the hard changes.
 
 | Plist | Purpose |
 |-------|---------|
-| `~/Library/LaunchAgents/com.intelligence-stack.mlx-server.plist` | MLX-LM server on port 5001 |
 | `~/Library/LaunchAgents/com.intelligence-stack.tools-ui.plist` | OCR web UI on port 5005 |
 | `~/Library/LaunchAgents/com.intelligence-stack.llama-swap.plist` | llama-swap on port 9292 (llama.cpp, flash attention + q8 KV cache) |
 | `~/Library/LaunchAgents/com.intelligence-stack.pin-embeddings.plist` | Warms `bge-m3` in llama-swap at login |
@@ -333,22 +357,21 @@ docker compose restart open-webui
 # Tail logs
 docker compose logs open-webui -f
 
-# LaunchAgent logs (mlx, mcp, provision, pin-embeddings)
-tail -f ~/Library/Logs/intelligence-stack/mlx-server.log
+# LaunchAgent logs (llama-swap, mcp, provision, pin-embeddings)
+tail -f ~/Library/Logs/intelligence-stack/llama-swap.log
 
 # Back up Open WebUI data + secrets
 ./backup.sh --keep 7
 
-# Manually start/stop MLX-LM server
-./mlx-server.sh
-launchctl unload ~/Library/LaunchAgents/com.intelligence-stack.mlx-server.plist
+# Restart llama-swap (re-reads config; --watch-config also hot-reloads edits)
+launchctl kickstart -k gui/$(id -u)/com.intelligence-stack.llama-swap
 
 # Update all Docker images
 docker compose pull && docker compose up -d
 
 # Run a model in the terminal (ollama-run style)
 llm                       # list models
-llm llama3.1-8b "hello"   # one-shot answer (via the shared llama-swap server)
+llm coder "hello"         # one-shot answer (via the shared llama-swap server)
 llm qwen3.8-27b           # interactive chat REPL (flagship chat + vision)
 llm ps                    # which models are loaded in memory
 

@@ -38,28 +38,6 @@ done
 echo ""
 
 # ---------------------------------------------------------------------------
-# MLX-LM server
-# ---------------------------------------------------------------------------
-echo -e "${BOLD}MLX-LM Server${RESET} ${DIM}(port 5001)${RESET}"
-MLX_RESPONSE=$(curl -s --connect-timeout 2 http://localhost:5001/v1/models 2>/dev/null)
-if [ $? -eq 0 ] && echo "$MLX_RESPONSE" | python3 -c "import sys,json; json.load(sys.stdin)" 2>/dev/null; then
-    ok "Running"
-    MODELS=$(echo "$MLX_RESPONSE" | python3 -c "
-import sys, json
-data = json.load(sys.stdin)
-for m in data.get('data', []):
-    name = m['id'].replace('mlx-community/', '')
-    print(f'    {name}')
-" 2>/dev/null)
-    echo -e "  ${DIM}Available models:${RESET}"
-    echo "$MODELS"
-else
-    fail "Not running"
-    echo -e "  ${DIM}Start with: ./mlx-server.sh${RESET}"
-fi
-echo ""
-
-# ---------------------------------------------------------------------------
 # llama-swap (llama.cpp)
 # ---------------------------------------------------------------------------
 echo -e "${BOLD}llama-swap${RESET} ${DIM}(llama.cpp, port 9292)${RESET}"
@@ -133,7 +111,7 @@ echo ""
 echo -e "${BOLD}Quick Links${RESET}"
 echo -e "  Open WebUI    ${CYAN}http://localhost:3000${RESET}"
 echo -e "  SearXNG       ${CYAN}http://localhost:8080${RESET}"
-echo -e "  MLX-LM API    ${CYAN}http://localhost:5001/v1/models${RESET}"
 echo -e "  llama.cpp API ${CYAN}http://localhost:9292/v1/models${RESET}"
-echo -e "  MLX logs      ${DIM}/tmp/mlx-server.log${RESET}"
+echo -e "  llama-swap UI ${CYAN}http://localhost:9292/ui${RESET}"
+echo -e "  llama-swap log ${DIM}~/Library/Logs/intelligence-stack/llama-swap.log${RESET}"
 echo ""

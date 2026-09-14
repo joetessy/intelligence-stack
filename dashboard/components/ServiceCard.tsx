@@ -19,7 +19,6 @@ const ICON_MAP: Record<string, LucideIcon> = {
   "whisper-stt":     Mic,
   "openedai-speech": Volume2,
   "llama-swap":      Cpu,
-  "mlx-lm":          Cpu,
   "tools-ui":        ScanText,
 }
 
