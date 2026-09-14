@@ -47,7 +47,11 @@
 healthCheckTimeout: 300        # big models can take a while to load on first hit
 logLevel: info
 startPort: 9300                # per-model upstream ports auto-assigned from here
-globalTTL: 300                 # default: unload a model after 5 min idle
+globalTTL: 1800                # default: unload a model after 30 min idle.
+                               # Was 300: a 27B cold-loads in ~18 s, and a
+                               # 5-min idle window meant nearly every chat
+                               # session paid it again. 30 min keeps the
+                               # current model warm across a working session.
 sendLoadingState: true         # stream load progress (reasoning_content) on cold
                                # swaps so clients see feedback, not a frozen spinner
 
