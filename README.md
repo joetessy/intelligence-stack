@@ -157,6 +157,14 @@ ask your question.
 3. In any chat, type `#` and select the collection to search it — or attach
    the collection to a workspace model so that model always uses it.
 
+The **Vault** collection holds every note in `~/Projects/yusuf-vault`
+(`#Vault` in any chat). Re-upload a note after editing it; Open WebUI keeps
+its own copy.
+
+Indexing a big collection fires dozens of parallel embedding calls, so
+`bge-m3` runs with four slots and `concurrencyLimit: 64` in llama-swap —
+below that, llama-swap answered the overflow with 429.
+
 ---
 
 ## Models (llama-swap)

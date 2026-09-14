@@ -89,14 +89,20 @@ macros:
 
 models:
   # ── Embeddings (pinned; see the "always-on" group) ────────────────────────
+  # -np 4 + ctx 32768: four embedding slots of 8192 each (--ctx-size is the
+  # total, split across slots). concurrencyLimit 64: Open WebUI fires dozens of
+  # parallel embedding calls when indexing a Knowledge collection, and
+  # llama-swap's default limit of 10 answered the rest with 429 (2026-09-14).
   "bge-m3":
     cmd: |
       ${server-embed}
       -m ${models_dir}/bge-m3.gguf
-      --ctx-size 8192
+      --ctx-size 32768
+      -np 4
     name: "bge-m3"
     description: "Multilingual dense+sparse embeddings — RAG/knowledge base"
     ttl: 0
+    concurrencyLimit: 64
 
   "nomic-embed-text":
     cmd: |
