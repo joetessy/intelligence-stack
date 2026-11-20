@@ -15,7 +15,7 @@ pass=0; fail=0; declare -a FAILED
 # Embedding models (need --embeddings; tested via /v1/embeddings)
 EMBED_MODELS=" bge-m3 nomic-embed-text "
 # Vision models (load with matching .mmproj.gguf)
-VISION_MODELS=" moondream qwen3.8-27b huihui-qwen3.8-27b-abliterated "
+VISION_MODELS=" moondream qwen3.8-27b huihui-qwen3.8-27b-abliterated ornith-1.5-9b deepseek-v4-pro-9b "
 
 is_in() { case "$2" in *" $1 "*) return 0;; esac; return 1; }
 

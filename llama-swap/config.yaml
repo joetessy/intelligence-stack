@@ -155,6 +155,61 @@ models:
     name: "Qwen3.8 27B (chat + vision)"
     description: "Flagship dense 27B VL — thinking mode, tool calling, image/video understanding"
 
+  # ── 9B vision-language chat models (added 2026-11-19) ─────────────────────
+  # Both are Qwen3.5-architecture VL models (model_type qwen3_5, 32 layers,
+  # 262K native ctx — served at 32K here), so they load on the same b10360
+  # llama.cpp as qwen3.8-27b and take a matching mmproj projector. At Q4_K_M
+  # they are 5.8 GB each: cheap enough to sit beside the 27B, not replace it.
+  #
+  # --spec-type ngram-mod is inherited from the stack default (lossless, and
+  # free when nothing matches). It is NOT benchmarked on these two — unlike the
+  # 27B and the coder, whose numbers are in the header. Measure before relying.
+  #
+  # MLX 4-bit builds of these (and of qwen3.8-27b) were pulled and then DELETED
+  # on 2026-11-19. llama-swap only fronts llama-server, so an MLX model cannot
+  # be served on :9292 at all, and the MLX-LM endpoint was removed 2026-09-14
+  # for being a second memory manager on a 48 GB box. GGUF is the only format
+  # with a serving path here; re-pull from HF if ever needed.
+  #
+  # OPEN QUESTION from that evaluation, worth a controlled re-test: at 8192
+  # prompt tokens, MLX 4-bit decode held ~20 tok/s while llama.cpp (Q4_K_M,
+  # same model) fell to ~10-11 from ~20 at short prompts. MLX decode did not
+  # decay with context; llama.cpp's did, consistently, across every run.
+  # Caveats: the quants are not matched (MLX uniform 4-bit 16.1 GB vs Q4_K_M
+  # 18.97 GB, so MLX reads ~15% fewer bytes/token), and the host had 5.5 GB of
+  # swap in use, which made llama.cpp's long-context numbers swing 7.3-17.6
+  # tok/s on IDENTICAL flags. So the gap is real in direction but unquantified.
+  # Also tested and ruled out: q8_0 KV-cache quantization is NOT the cause --
+  # it measured as fast as or faster than f16 KV, so the flags above are right.
+
+  # Ornith 1.5 9B — official ornith-ai GGUF (Q4_K_M from Ornith-1.5-9B-GGUF).
+  "ornith-1.5-9b":
+    macros:
+      default_ctx: 32768
+    cmd: |
+      ${server-chat}
+      -m ${models_dir}/ornith-1.5-9b.gguf
+      --mmproj ${models_dir}/ornith-1.5-9b.mmproj.gguf
+      --spec-type ngram-mod
+    name: "Ornith 1.5 9B (chat + vision)"
+    description: "Dense 9B VL — small general chat model, official ornith-ai GGUF"
+
+  # DeepSeek-V4-Pro-Qwen3.5-9B — DeepSeek-V4 reasoning distilled onto a
+  # Qwen3.5-9B base. This stands in for DeepSeek-V4-Flash, which is NOT here:
+  # its smallest Q4 GGUF is 137 GB, and GLM-5.3's is 365 GB. Neither fits
+  # 48 GB of unified memory at any quant (GLM-5.3-Flash bottoms out at 93 GB
+  # for IQ1_S), so the distill is the only V4-lineage model served locally.
+  "deepseek-v4-pro-9b":
+    macros:
+      default_ctx: 32768
+    cmd: |
+      ${server-chat}
+      -m ${models_dir}/deepseek-v4-pro-9b.gguf
+      --mmproj ${models_dir}/deepseek-v4-pro-9b.mmproj.gguf
+      --spec-type ngram-mod
+    name: "DeepSeek-V4-Pro 9B (chat + vision)"
+    description: "DeepSeek-V4 reasoning distill on Qwen3.5-9B — stand-in for V4-Flash"
+
   # Batch workhorse for the Prisoners pipeline (LLM_CHAT_MODEL): 4 parallel
   # slots so concurrent pipeline requests decode together instead of queueing.
   # NOTE --ctx-size is the TOTAL and is split across slots (verified via
@@ -236,6 +291,8 @@ routing:
             - "command-r7b-arabic"
             - "qwen3-coder-30b-a3b"
             - "huihui-qwen3.8-27b-abliterated"
+            - "ornith-1.5-9b"
+            - "deepseek-v4-pro-9b"
 
 hooks:
   on_startup:
