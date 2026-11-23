@@ -15,7 +15,16 @@ pass=0; fail=0; declare -a FAILED
 # Embedding models (need --embeddings; tested via /v1/embeddings)
 EMBED_MODELS=" bge-m3 nomic-embed-text "
 # Vision models (load with matching .mmproj.gguf)
-VISION_MODELS=" moondream qwen3.8-27b huihui-qwen3.8-27b-abliterated ornith-1.5-9b deepseek-v4-pro-9b "
+VISION_MODELS=" moondream qwen3.8-27b huihui-qwen3.8-27b-abliterated ornith-1.5-9b deepseek-v4-pro-9b inkling-2-mini "
+
+# Models whose architecture needs a newer llama.cpp than the brew build, served
+# from a side prefix rather than by upgrading the one all the others are tuned
+# on. inkling-2-mini (arch inkling2_loop) needs the loop-slot scale fix from
+# llama.cpp PR 32704 (merged 2026-11-21); brew's 1.0.0 is tagged 2026-11-13 and
+# predates Inkling 2 entirely. Keep this in step with the macro in
+# llama-swap/config.yaml.
+NEXT_SERVER="${NEXT_SERVER:-$HOME/opt/llama.cpp-b12638/llama-b12638/llama-server}"
+NEXT_MODELS=" inkling-2-mini "
 
 is_in() { case "$2" in *" $1 "*) return 0;; esac; return 1; }
 
@@ -27,6 +36,16 @@ check() {
   local -a extra=()
   local kind="chat"
 
+  local server="$LLAMA_SERVER"
+  if is_in "$stem" "$NEXT_MODELS"; then
+    server="$NEXT_SERVER"
+    if [[ ! -x "$server" ]]; then
+      printf "  %-52s " "$stem [skip]"
+      echo -e "${YEL}SKIP (needs $server)${NC}"
+      return
+    fi
+  fi
+
   if is_in "$stem" "$EMBED_MODELS"; then
     extra+=(--embeddings); kind="embed"
   elif is_in "$stem" "$VISION_MODELS"; then
@@ -35,9 +54,10 @@ check() {
     extra+=(--flash-attn on --cache-type-k q8_0 --cache-type-v q8_0)
   fi
 
+  [[ "$server" != "$LLAMA_SERVER" ]] && kind="$kind,next"
   printf "  %-52s " "$stem [$kind]"
 
-  "$LLAMA_SERVER" -m "$gguf" "${extra[@]}" --host "$HOST" --port "$PORT" \
+  "$server" -m "$gguf" "${extra[@]}" --host "$HOST" --port "$PORT" \
     -ngl auto -c 2048 --no-webui > "$log" 2>&1 &
   local pid=$!
 
@@ -97,6 +117,7 @@ curl -sf --max-time 10 "http://127.0.0.1:9292/unload" >/dev/null 2>&1 || true
 for gguf in "$MODELS_DIR"/*.gguf; do
   stem="$(basename "$gguf" .gguf)"
   [[ "$stem" == *.mmproj ]] && continue   # skip projector files
+  [[ "$stem" == *.dspark ]] && continue   # skip speculative-decoding draft heads
   check "$stem"
 done
 

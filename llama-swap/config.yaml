@@ -73,6 +73,20 @@ macros:
     --ctx-size ${default_ctx}
     -ngl auto
 
+  # Same as server-chat, on a SIDE-PREFIX llama.cpp build, and deliberately
+  # without the q8_0 KV flags. Both differences are explained on the only model
+  # that uses it, inkling-2-mini, below. Nothing else should move to this macro
+  # without re-running verify-models.sh: the whole stack's tuning (the ngram-mod
+  # numbers in the header, the MTP rejection) was measured on brew's b10360.
+  server-chat-next: >
+    ${env.HOME}/opt/llama.cpp-b12638/llama-b12638/llama-server
+    --port ${PORT}
+    --host 127.0.0.1
+    --flash-attn on
+    --jinja
+    --ctx-size ${default_ctx}
+    -ngl auto
+
   # Embedding server: no KV cache / flash-attn; pooling comes from GGUF metadata.
   # --batch-size/--ubatch-size 4096: embedding models require each input to fit
   # in one physical batch (default 512 rejects inputs > ~510 tokens). 4096 lets
@@ -166,10 +180,26 @@ models:
   # 27B and the coder, whose numbers are in the header. Measure before relying.
   #
   # MLX 4-bit builds of these (and of qwen3.8-27b) were pulled and then DELETED
-  # on 2026-11-19. llama-swap only fronts llama-server, so an MLX model cannot
-  # be served on :9292 at all, and the MLX-LM endpoint was removed 2026-09-14
-  # for being a second memory manager on a 48 GB box. GGUF is the only format
-  # with a serving path here; re-pull from HF if ever needed.
+  # on 2026-11-19, reclaiming ~20 GB. Re-pull from HF if ever needed.
+  #
+  # CORRECTION (2026-11-22) to the reason first recorded here: that note claimed
+  # llama-swap "only fronts llama-server, so MLX cannot be served on :9292 at
+  # all." That is false. A model's `cmd` is an arbitrary command -- ${server-chat}
+  # is just a macro defined in this file -- and `python3 -m mlx_lm server` serves
+  # /health, /v1/models, /v1/chat/completions and /v1/completions, /health being
+  # exactly the readiness probe llama-swap uses. An MLX model is therefore a
+  # drop-in member of the `chat` group below. Nor is it a second memory manager:
+  # a swap-group member is unloaded before the next model loads. The :5001
+  # removal on 2026-09-14 was a separate ALWAYS-ON server, which is a different
+  # thing, and the two were conflated.
+  #
+  # The real reasons GGUF stays the only format served here:
+  #   - no vision. mlx_lm is text-only; the VL models above would need mlx-vlm.
+  #   - no embeddings. Not among its routes, so bge-m3 and nomic cannot move.
+  #   - no ngram-mod. It offers --draft-model/--num-draft-tokens only, and
+  #     ngram-mod is where the coder's 88.9 -> 308 tok/s comes from.
+  # Those are costs to weigh, not a blocker. A single text-only MLX entry
+  # alongside the GGUF ones is a legitimate experiment.
   #
   # OPEN QUESTION from that evaluation, worth a controlled re-test: at 8192
   # prompt tokens, MLX 4-bit decode held ~20 tok/s while llama.cpp (Q4_K_M,
@@ -209,6 +239,112 @@ models:
       --spec-type ngram-mod
     name: "DeepSeek-V4-Pro 9B (chat + vision)"
     description: "DeepSeek-V4 reasoning distill on Qwen3.5-9B — stand-in for V4-Flash"
+
+  # ── Inkling-2-Mini (added 2026-11-22) ────────────────────────────────────
+  # Thinking Machines Lab's 26B looped MoE, the small sibling of Inkling 2
+  # (975B) and Inkling-2-Small (594B). The only model here NOT served by brew's
+  # llama-server, and the only one with a 128K window.
+  #
+  # WHY A SECOND BINARY. brew's llama.cpp 1.0.0 is tagged at a commit dated
+  # 2026-11-13. Inkling 2 support landed upstream 2026-11-15 (#32217) and
+  # Inkling-2-Mini specifically 2026-11-20 (#32694), so `brew upgrade` does not
+  # help and would only put the other eight models on an untested build. The
+  # official b12638 macos-arm64 release is unpacked at
+  # ~/opt/llama.cpp-b12638/ and reached through the server-chat-next macro.
+  # b12638 was spot-checked against qwen3.5-2b, command-r7b-arabic,
+  # ornith-1.5-9b and bge-m3 (all load and generate, ngram-mod and q8_0 KV
+  # included), so a whole-stack move is *possible* — but the tuning numbers in
+  # the header were measured on b10360 and would have to be re-measured first.
+  #
+  # WHICH GGUF — this one bites. unsloth's ROOT UD-* files use Unsloth's own
+  # looped layout: they declare inkling2.block_count=48 (loop-unrolled) while
+  # storing 24 physical blocks, and mainline llama.cpp dies with
+  #   check_tensor_dims: tensor 'blk.24.attn_q.weight' not found
+  # The file here is unsloth's Mainline_Support/Inkling-2-Mini-UD-Q4_K_M
+  # .gguf_file (same tensors, arch inkling2_loop, block_count=24), renamed to
+  # .gguf. It additionally needs llama.cpp #32704, without which loop passes 2
+  # and 3 lose their per-expert scales and output is gibberish (ppl ~130 vs
+  # 7.65) — that is also the cause of upstream issue #32830 against ggml-org's
+  # own IQ4_NL build. #32704 merged 2026-11-21, b12638 is 2026-11-22. Verified:
+  # sha256 78fcedcf…34ae.
+  #
+  # 128K CONTEXT IS ALLOCATED BUT NOT PRACTICALLY USABLE — read this before
+  # pointing anything long-context at it. Only layers 5/11/17/23 are global;
+  # the other 20 use a 1024-token sliding window, so KV is ~16 KB/token plus a
+  # fixed ~84 MB: ~0.5 GB at 32K, ~2.1 GB at 128K. That part works — -np 1 and
+  # --ctx-size 131072 give one slot of 131072 (confirmed via /props), and
+  # measured RSS is 17.4 GiB, matching 15.47 GiB of weights + 1.96 GiB of KV.
+  # -np 1 is load-bearing: without it llama-server took 4 slots and whether the
+  # window was really 128K became ambiguous.
+  #
+  # The problem is PREFILL, which is ~37 tok/s and does not improve with batch
+  # size (measured through :9292, distinct non-repeating filler):
+  #     1,406 prompt tokens ->  47.7 s   (29.5 tok/s)
+  #     4,656 prompt tokens -> 127.3 s   (36.6 tok/s)
+  #    15,696 prompt tokens -> 427.2 s   (36.7 tok/s)
+  # So 32K of prompt costs ~15 min and 128K ~60 min before the first token. An
+  # 85K-token retrieval test was abandoned after timing out at 30 min.
+  #
+  # This is NOT the side-prefix binary and NOT a flag. Control, same ~4.9K
+  # prompt, ornith-1.5-9b on both builds:
+  #     b12638  759.8 tok/s prefill, 64.5 tok/s decode
+  #     b10360  714.8 tok/s prefill, 66.0 tok/s decode
+  # b12638 is marginally FASTER than brew's on a normal model, so the ~20x
+  # deficit is specific to this architecture. Upstream issue #32707 ("prefill
+  # is abominably slow") is open on exactly this. The 131072 window is kept
+  # because it costs only ~1.5 GB of KV over 32K and lowering it would not
+  # speed up short prompts — but treat long-context use as blocked until #32707
+  # lands, and re-measure then.
+  #
+  # MEASURED decode (b12638, flash-attn on, ~2.6 GB of swap in use so these are
+  # soft): 16.6-17.8 tok/s direct at 32K, 13.9-14.6 direct at 128K, 10.2-11.4
+  # warm through :9292 at 128K, and it sags to ~5-9 tok/s once there are
+  # thousands of prompt tokens in the window. Cold load 2-3 s direct; the first
+  # request through llama-swap reported 3.7 tok/s while pages were still being
+  # faulted in, so ignore the first response when judging speed. Native tool
+  # calling works through --jinja, verified both direct and via :9292
+  # (get_weather({"city":"Cairo"})).
+  #
+  # For comparison the 27B does 20.4 tok/s decode with normal prefill, so this
+  # is the slower model on every axis today. It is here for the architecture and
+  # for Thinking Machines' tuning, not because it is fast.
+  #
+  # q8_0 KV is omitted on purpose: unnecessary at this KV size, and it measured
+  # no faster for decode and slower for prefill.
+  #
+  # NOT ENABLED, both tested today:
+  #   --spec-type ngram-mod  — unresolved, not a win. prose 16.7/17.6 against
+  #     17.8/17.6 plain; edit 17.2/21.3 against 17.3/16.9. Ranges overlap. The
+  #     loop runs 12 of 24 layers three times (48 layer-executions/token), so
+  #     verifying a draft batch costs more here than on a normal model — the
+  #     same mechanism that made the Qwen3.8 MTP head lose. Re-measure on an
+  #     idle machine before enabling.
+  #   --spec-type draft-dspark — the model's own 3-layer drafter (arch dflash,
+  #     0.40 GB, kept at ~/models/inkling-2-mini.dspark.gguf) does NOT load:
+  #       markov_w1.weight has wrong shape; expected 256,200058 got 256,201024
+  #     b12638 wants the Markov head at the UNPADDED vocab, unsloth's file uses
+  #     the padded one. Upstream PR #32773 is open on Inkling2 DSpark. Retry
+  #     after it merges; the file is already downloaded and hash-verified.
+  #
+  # REASONING EFFORT. The embedded template reads `reasoning_effort` and maps
+  # none=0.0 minimal=0.1 low=0.2 medium=0.7 high=0.9 xhigh/max=0.99, DEFAULTING
+  # to 0.9. So a trivial prompt spends ~350 tokens thinking (~20 s at 17 tok/s)
+  # and, on a small max_tokens, returns empty `content` — the qwen3.5-2b trap.
+  # Unlike Qwen's enable_thinking, this knob is only ADVISORY: it injects a
+  # "Thinking effort level" system line, and "none" still produced 944 chars of
+  # reasoning_content. "low" minimised it (421). Left at the model default
+  # rather than overridden here; clients can pass
+  #   chat_template_kwargs: {"reasoning_effort": "low"}
+  "inkling-2-mini":
+    macros:
+      default_ctx: 131072
+    cmd: |
+      ${server-chat-next}
+      -m ${models_dir}/inkling-2-mini.gguf
+      --mmproj ${models_dir}/inkling-2-mini.mmproj.gguf
+      -np 1
+    name: "Inkling 2 Mini (chat + vision, 128K)"
+    description: "26B looped MoE from Thinking Machines — 128K context, tool calling, vision"
 
   # Batch workhorse for the Prisoners pipeline (LLM_CHAT_MODEL): 4 parallel
   # slots so concurrent pipeline requests decode together instead of queueing.
@@ -293,6 +429,7 @@ routing:
             - "huihui-qwen3.8-27b-abliterated"
             - "ornith-1.5-9b"
             - "deepseek-v4-pro-9b"
+            - "inkling-2-mini"
 
 hooks:
   on_startup:
