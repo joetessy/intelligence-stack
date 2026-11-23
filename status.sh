@@ -25,7 +25,9 @@ echo ""
 # Docker services
 # ---------------------------------------------------------------------------
 echo -e "${BOLD}Docker Services${RESET}"
-for svc in open-webui dashboard searxng flaresolverr playwright faster-whisper openedai-speech open-terminal; do
+# faster-whisper dropped 2026-11-22: STT moved to whisper.cpp on the host for
+# Metal (it is checked under "Native Services" below).
+for svc in open-webui dashboard searxng flaresolverr playwright openedai-speech open-terminal; do
     status=$(docker inspect -f '{{.State.Status}}' "$svc" 2>/dev/null)
     if [ "$status" = "running" ]; then
         ok "$svc"
@@ -35,6 +37,19 @@ for svc in open-webui dashboard searxng flaresolverr playwright faster-whisper o
         fail "$svc (not found)"
     fi
 done
+echo ""
+
+# ---------------------------------------------------------------------------
+# Native (host) services — these need Metal, so they cannot live in Docker
+# ---------------------------------------------------------------------------
+echo -e "${BOLD}Native Services${RESET} ${DIM}(Metal; not containerised)${RESET}"
+WHISPER_CODE=$(curl -s -o /dev/null -w '%{http_code}' --connect-timeout 2 http://localhost:8765/ 2>/dev/null)
+if [ "$WHISPER_CODE" = "200" ]; then
+    ok "whisper.cpp STT ${DIM}(port 8765, large-v3-turbo)${RESET}"
+else
+    fail "whisper.cpp STT (port 8765, HTTP ${WHISPER_CODE:-no response})"
+    echo -e "    ${DIM}launchctl kickstart -k gui/\$(id -u)/com.intelligence-stack.whisper${RESET}"
+fi
 echo ""
 
 # ---------------------------------------------------------------------------

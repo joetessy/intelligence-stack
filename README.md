@@ -96,7 +96,7 @@ Optional (host-native):
 | Dashboard | Service health monitor + model browser | 3001 |
 | [SearXNG](https://github.com/searxng/searxng) | Self-hosted metasearch (web grounding) | 8080 |
 | [FlareSolverr](https://github.com/FlareSolverr/FlareSolverr) | Cloudflare bypass proxy for SearXNG | internal |
-| [Faster-Whisper](https://github.com/fedirz/faster-whisper-server) | Local speech-to-text | 8765 |
+| [whisper.cpp](https://github.com/ggml-org/whisper.cpp) | Local speech-to-text — **runs on the host, not in Docker** (Metal) | 8765 |
 | [openedai-speech](https://github.com/matatonic/openedai-speech) | Local Piper-based text-to-speech | 8880 |
 | [Open Terminal](https://github.com/open-webui/open-terminal) | Web-based terminal with shell access | 8888 |
 | [llama.cpp](https://github.com/ggml-org/llama.cpp) + [llama-swap](https://github.com/mostlygeek/llama-swap) | GGUF model inference + embeddings, multi-model hot-swap | 9292 |

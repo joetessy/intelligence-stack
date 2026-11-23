@@ -94,41 +94,31 @@ services:
     networks:
       - ai-stack
 
-  faster-whisper:
-    # fedirz only publishes -cpu and -cuda; -cpu is correct for Apple Silicon.
-    # CTranslate2 inside the image already uses ARM NEON optimizations.
-    image: fedirz/faster-whisper-server:latest-cpu@sha256:760e5e43d427dc6cfbbc4731934b908b7de9c7e6d5309c6a1f0c8c923a5b6030
-    container_name: faster-whisper
-    restart: unless-stopped
-    logging: *default-logging
-    ports:
-      - "127.0.0.1:8765:8000"
-    volumes:
-      # Persist the ~1.6GB whisper model across container recreations. The
-      # image runs as root with no HF_HOME override, so the HF cache lands in
-      # /root/.cache/huggingface. Without this, every env edit + `up -d`
-      # re-downloads the model on the first STT request.
-      - faster-whisper-cache:/root/.cache/huggingface
-    healthcheck:
-      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/')"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 120s
-    environment:
-      # large-v3-turbo: ~6x faster than large-v3 with near-equivalent quality.
-      # M4 Max + 48GB unified memory has plenty of headroom; ~1.6GB model.
-      # int8_float16: noticeably better transcription quality than int8 with
-      # nearly the same throughput on Apple Silicon CPU (CTranslate2 + ARM NEON).
-      - WHISPER__MODEL=Systran/faster-whisper-large-v3-turbo
-      - WHISPER__COMPUTE_TYPE=int8_float16
-      - WHISPER__INFERENCE_DEVICE=cpu
-      # Gradio (bundled in the faster-whisper-server image) fetches
-      # https://api.gradio.app/gradio-messaging on startup. Kill it.
-      - GRADIO_ANALYTICS_ENABLED=False
-      - HF_HUB_OFFLINE=0  # model still needs to be pulled on first run; flip to 1 after
-    networks:
-      - ai-stack
+  # ── faster-whisper REMOVED 2026-11-22 — speech-to-text moved to the host ──
+  # It was both broken and architecturally wrong here.
+  #
+  # BROKEN: the faster-whisper-cache volume was empty (4.0K), and
+  # faster-whisper-server calls huggingface_hub.snapshot_download with
+  # local_files_only, so it failed closed with LocalEntryNotFoundError and
+  # EVERY transcription returned HTTP 500. Voice input in Open WebUI did
+  # nothing, silently. HF_HUB_OFFLINE=0 above was not enough, and the
+  # "flip to 1 after" note never applied because the pull never happened.
+  #
+  # WRONG PLACE: Docker Desktop on macOS is a Linux VM with no Metal and no
+  # ANE, so this was pinned to WHISPER__INFERENCE_DEVICE=cpu on 6 vCPUs. The
+  # comment above claimed "-cpu is correct for Apple Silicon" — it is the only
+  # image published, which is not the same thing.
+  #
+  # Replaced by whisper.cpp on the host, same port 8765, same OpenAI route, so
+  # nothing outside this file changes shape. See
+  # com.intelligence-stack.whisper.plist. Measured on one 28.78 s clip:
+  #   whisper.cpp on Metal (large-v3-turbo)  0.43-0.74 s  = 39-67x realtime
+  #   mlx_whisper on Metal (large-v3)        1.30 s       = 22x realtime
+  #   this container                         never ran
+  # Also returns ~1.7 GB of image and ~290 MB of container RAM.
+  #
+  # To go back, restore this block from git and point AUDIO_STT_* below at
+  # http://faster-whisper:8000/v1 again.
 
   openedai-speech:
     image: ghcr.io/matatonic/openedai-speech:latest@sha256:3ef4f857d5a757cfe8e9b61185df1bd3c52c45f950716a54e4399c27c3e91396
@@ -187,10 +177,16 @@ services:
       - WEB_LOADER_ENGINE=playwright
       - PLAYWRIGHT_WS_URL=ws://playwright:3000/
       - BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL=true
+      # STT is whisper.cpp on the HOST (Metal), not a container — see the
+      # removal note where the faster-whisper service used to be. whisper-server
+      # is started with --inference-path /v1/audio/transcriptions, so this base
+      # URL resolves to exactly the route it serves, and its reply is already
+      # {"text": ...}. The model name is ignored by whisper-server (the model is
+      # chosen by its -m flag) but Open WebUI insists on sending one.
       - AUDIO_STT_ENGINE=openai
-      - AUDIO_STT_OPENAI_API_BASE_URL=http://faster-whisper:8000/v1
+      - AUDIO_STT_OPENAI_API_BASE_URL=http://host.docker.internal:8765/v1
       - AUDIO_STT_OPENAI_API_KEY=none
-      - AUDIO_STT_MODEL=Systran/faster-whisper-large-v3-turbo
+      - AUDIO_STT_MODEL=whisper-1
       # WebUI offers a "transcription_model" pick at the user level too; this
       # is the server-side default.
       - AUDIO_TTS_ENGINE=openai
@@ -273,8 +269,6 @@ services:
         condition: service_started
       playwright:
         condition: service_started
-      faster-whisper:
-        condition: service_started
       openedai-speech:
         condition: service_started
     networks:
@@ -323,7 +317,9 @@ services:
       - HOSTNAME=0.0.0.0
       - OPEN_WEBUI_URL=http://open-webui:8080
       - SEARXNG_URL=http://searxng:8080
-      - WHISPER_URL=http://faster-whisper:8000
+      # STT now runs on the host (whisper.cpp on Metal); the dashboard's
+      # hardcoded hostUrl of localhost:8765 is unchanged because the port is.
+      - WHISPER_URL=http://host.docker.internal:8765
       - TTS_URL=http://openedai-speech:8000
       - LLAMASWAP_URL=http://host.docker.internal:9292
       - TOOLS_UI_URL=http://host.docker.internal:5005
@@ -340,7 +336,8 @@ volumes:
   open-webui-data:
   openedai-speech-voices:
   openedai-speech-config:
-  faster-whisper-cache:
+  # faster-whisper-cache removed 2026-11-22 with the service; it was empty
+  # anyway, which is precisely why STT was returning 500.
 
 networks:
   ai-stack:

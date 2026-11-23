@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.intelligence-stack.whisper</string>
+
+    <!-- whisper.cpp speech-to-text on Metal, replacing the faster-whisper
+         container (removed from docker-compose.yml on 2026-11-22).
+
+         Why it moved out of Docker: Docker Desktop on macOS runs a Linux VM
+         with no Metal or ANE access, so the container was pinned to
+         WHISPER__INFERENCE_DEVICE=cpu on 6 vCPUs. It was also BROKEN -- its
+         HF cache volume was empty and faster-whisper-server calls
+         snapshot_download with local_files_only, so every transcription
+         returned HTTP 500 and voice input in Open WebUI silently did nothing.
+
+         Measured on a 28.78 s clip, same audio each time:
+           whisper.cpp here (Metal, large-v3-turbo) 0.43-0.74 s  = 39-67x realtime
+           mlx_whisper (Metal, large-v3)            1.30 s       = 22x realtime
+           faster-whisper in Docker                 did not run at all
+
+         --inference-path puts it on the OpenAI route Open WebUI calls, so no
+         shim is needed: the reply is already {"text": "..."}.
+         --convert shells out to ffmpeg for non-WAV uploads (Open WebUI sends
+         webm/mp4 from the browser recorder), so ffmpeg must stay on PATH.
+
+         127.0.0.1 = loopback only, reached from the containers via
+         host.docker.internal, exactly as llama-swap is. -->
+    <key>ProgramArguments</key>
+    <array>
+        <string>/opt/homebrew/bin/whisper-server</string>
+        <string>-m</string>
+        <string>/Users/yusuf/models/whisper-large-v3-turbo.bin</string>
+        <string>--host</string>
+        <string>127.0.0.1</string>
+        <string>--port</string>
+        <string>8765</string>
+        <string>--inference-path</string>
+        <string>/v1/audio/transcriptions</string>
+        <string>--convert</string>
+    </array>
+
+    <!-- REQUIRED, not cosmetic. For any upload that is not already WAV,
+         whisper-server writes a temp file to a RELATIVE path
+         (./whisper-server-<timestamp>.wav) and then hands that relative path to
+         ffmpeg. launchd starts agents with a working directory of /, which is
+         not writable, so the temp file is never created and ffmpeg fails with
+         "Error opening input file ./whisper-server-....wav" -> the API returns
+         {"error":"FFmpeg conversion failed."}. WAV uploads still work, which
+         makes this easy to miss: the browser recorder in Open WebUI sends
+         webm/opus, so without this the whole feature is broken in practice. -->
+    <key>WorkingDirectory</key>
+    <string>/Users/yusuf/Library/Caches/intelligence-stack/whisper</string>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>KeepAlive</key>
+    <true/>
+
+    <key>StandardOutPath</key>
+    <string>/Users/yusuf/Library/Logs/intelligence-stack/whisper.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>/Users/yusuf/Library/Logs/intelligence-stack/whisper.log</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>HOME</key>
+        <string>/Users/yusuf</string>
+        <!-- PATH must include ffmpeg for --convert to handle browser audio. -->
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    </dict>
+</dict>
+</plist>
