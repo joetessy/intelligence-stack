@@ -170,13 +170,34 @@ services:
       - ENABLE_WEB_SEARCH=true
       - WEB_SEARCH_ENGINE=searxng
       - SEARXNG_QUERY_URL=http://searxng:8080/search
-      # Tuned for M4 Max + 48GB. With 32K-context chat models, skip the
-      # embed-then-retrieve hop and dump search results straight into context.
       - WEB_SEARCH_RESULT_COUNT=8
       - WEB_SEARCH_CONCURRENT_REQUESTS=8
-      - WEB_LOADER_ENGINE=playwright
+      # WEB_LOADER_ENGINE: safe_web, NOT playwright. Measured 2026-11-23 inside
+      # this container against Open WebUI's own loader classes, same 8 URLs from
+      # one searxng query, scoring only text that is neither tiny nor a
+      # block/challenge page:
+      #   playwright (as configured)   ok=1 thin=5  19,868 usable chars  6/8 docs
+      #   safe_web                     ok=5 thin=3  69,529 usable chars  8/8 docs
+      # 3.5x more usable text. Playwright returned "thin" for plain static
+      # Hacker News pages that safe_web read in full, and crashed outright on a
+      # YouTube embed with "Parse Error: Header overflow". The earlier theory
+      # that Cloudflare was blocking HeadlessChrome was WRONG: swapping in a
+      # real Chrome UA produced byte-identical results (69,529 both ways), so
+      # the UA was never the problem.
+      # safe_web is requests-based, so it cannot run JS. Pages that are pure JS
+      # shells (msn.com returned 3 chars under BOTH loaders) stay empty either
+      # way. To go back: set playwright here; the service is still defined.
+      - WEB_LOADER_ENGINE=safe_web
       - PLAYWRIGHT_WS_URL=ws://playwright:3000/
-      - BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL=true
+      # BYPASS=false: chunk the fetched pages, embed them with bge-m3 and
+      # retrieve only what matches the question. The old comment here said to
+      # "dump search results straight into context", which was survivable only
+      # while the loader was returning almost nothing. With safe_web returning
+      # ~70K chars (~17K tokens) per search, dumping raw would eat half a 32K
+      # window, push prefill into minutes on the slower models, and bury the
+      # answer in one 38,867-char Hacker News thread. Embedding costs one
+      # bge-m3 round trip, and bge-m3 is pinned and warm.
+      - BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL=false
       # STT is whisper.cpp on the HOST (Metal), not a container — see the
       # removal note where the faster-whisper service used to be. whisper-server
       # is started with --inference-path /v1/audio/transcriptions, so this base
@@ -202,7 +223,13 @@ services:
       # Using ',' silently produces a single invalid origin and blocks WS.
       - CORS_ALLOW_ORIGIN=http://localhost:3000;http://localhost:3001
       # langchain (used by Open WebUI's web loader) warns when this is missing.
-      - USER_AGENT=intelligence-stack-open-webui/1.0
+      # A normal browser UA. Honest caveat: this measured NO difference in
+      # extracted text (69,529 chars either way), so it is not the reason search
+      # improved. Kept anyway because it costs nothing, removes a known blocking
+      # vector on sites that reject unknown agents, and stops announcing this
+      # project's name to every host it fetches. SafeWebBaseLoader applies it;
+      # the Playwright browser context never did.
+      - USER_AGENT=Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36
       # OFFLINE_MODE blocks every outbound update/version check, on top of the
       # individual analytics opt-outs below. Matches the "no cloud" promise.
       - OFFLINE_MODE=true
@@ -222,7 +249,12 @@ services:
       # candidates without an expensive reranker round-trip.
       - CHUNK_SIZE=1500
       - CHUNK_OVERLAP=200
-      - RAG_TOP_K=6
+      # 10, raised from 6 when BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL became
+      # false. Chunks are 1500 chars, so 10 is ~15K chars / ~3.7K tokens -- far
+      # smaller than the ~70K chars a raw dump injects, but wide enough that one
+      # long page cannot crowd out the other seven sources. (Upstream default
+      # is 3.) ENABLE_RAG_HYBRID_SEARCH below fuses BM25 with the vectors.
+      - RAG_TOP_K=10
       - PDF_EXTRACT_IMAGES=true
       # bge-m3 is one of the few embedding models trained for BOTH dense
       # similarity AND sparse (lexical) matching. Hybrid search combines the
