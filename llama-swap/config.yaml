@@ -59,11 +59,43 @@ macros:
   models_dir: "${env.HOME}/models"
   default_ctx: 16384
 
+  # ALL THREE server-* macros below deliberately use the SELF-CONTAINED
+  # llama.cpp at ~/opt/llama.cpp-b12638/, not /opt/homebrew/bin/llama-server.
+  #
+  # WHY (2026-11-22, learned the hard way): brew's llama.cpp links against the
+  # SHARED `ggml` formula by absolute path:
+  #   /opt/homebrew/opt/ggml/lib/libggml.0.dylib
+  # `brew install whisper-cpp` requires ggml >= 1.0.0, so it upgraded that
+  # formula and repointed the opt symlink. ggml 1.0.0 ships libggml.1.dylib,
+  # so every b10360 llama-server instantly died with
+  #   dyld: Library not loaded: /opt/homebrew/opt/ggml/lib/libggml.0.dylib
+  # and llama-swap reported only "upstream command exited prematurely" -- no
+  # dyld message reaches its log, so this looks like a model problem. Already
+  # running models kept working (their dylib was mapped before the upgrade),
+  # which made it look intermittent: the pinned models were fine while every
+  # swap to a chat model returned HTTP 500.
+  #
+  # The official release tarball bundles its own libggml*.dylib and resolves
+  # them via @rpath, so it shares nothing with Homebrew and cannot be broken by
+  # upgrading an unrelated formula. ggml 0.19.0 is still in the Cellar if you
+  # ever want b10360 back: repoint /opt/homebrew/opt/ggml -- but that breaks
+  # whisper-cpp, which needs 1.0.0, and whisper.cpp publishes no prebuilt macOS
+  # binaries, so it would have to be built from source.
+  #
+  # !! THE HEADER'S SPEED NUMBERS WERE MEASURED ON b10360 AND ARE NOW STALE. !!
+  # The ngram-mod figures (coder 88.9 -> 308 tok/s) and the MTP rejection both
+  # need re-measuring on this build. Spot-checked on b12638 and all fine:
+  # qwen3.5-2b, command-r7b-arabic, ornith-1.5-9b, bge-m3, plus all 11 via
+  # verify-models.sh. Sanity check on a ~4.9K prompt, ornith-1.5-9b:
+  #   b12638  759.8 tok/s prefill, 64.5 tok/s decode
+  #   b10360  714.8 tok/s prefill, 66.0 tok/s decode
+  # so the move is not a regression, but the tuned numbers are unverified.
+
   # Shared llama-server invocation for chat / vision models. `>` folds this to a
   # single line. Per-model `cmd` appends -m (and --mmproj for vision).
   #   --jinja enables native tool/function calling (MCP filesystem, terminal).
   server-chat: >
-    /opt/homebrew/bin/llama-server
+    ${env.HOME}/opt/llama.cpp-b12638/llama-b12638/llama-server
     --port ${PORT}
     --host 127.0.0.1
     --flash-attn on
@@ -73,12 +105,9 @@ macros:
     --ctx-size ${default_ctx}
     -ngl auto
 
-  # Same as server-chat, on a SIDE-PREFIX llama.cpp build, and deliberately
-  # without the q8_0 KV flags. Both differences are explained on the only model
-  # that uses it, inkling-2-mini, below. Nothing else should move to this macro
-  # without re-running verify-models.sh: the whole stack's tuning (the ngram-mod
-  # numbers in the header, the MTP rejection) was measured on brew's b10360.
-  server-chat-next: >
+  # As server-chat but with f16 KV instead of q8_0. Only inkling-2-mini uses it;
+  # the reason is on that model's entry below.
+  server-chat-f16kv: >
     ${env.HOME}/opt/llama.cpp-b12638/llama-b12638/llama-server
     --port ${PORT}
     --host 127.0.0.1
@@ -96,7 +125,7 @@ macros:
   # means the process survives while the first RAG query re-reads from disk.
   # Never add this to server-chat: it would wire the big swap models.
   server-embed: >
-    /opt/homebrew/bin/llama-server
+    ${env.HOME}/opt/llama.cpp-b12638/llama-b12638/llama-server
     --port ${PORT}
     --host 127.0.0.1
     --embeddings
@@ -250,7 +279,7 @@ models:
   # Inkling-2-Mini specifically 2026-11-20 (#32694), so `brew upgrade` does not
   # help and would only put the other eight models on an untested build. The
   # official b12638 macos-arm64 release is unpacked at
-  # ~/opt/llama.cpp-b12638/ and reached through the server-chat-next macro.
+  # ~/opt/llama.cpp-b12638/, which the whole stack now uses (see the macros).
   # b12638 was spot-checked against qwen3.5-2b, command-r7b-arabic,
   # ornith-1.5-9b and bge-m3 (all load and generate, ngram-mod and q8_0 KV
   # included), so a whole-stack move is *possible* — but the tuning numbers in
@@ -285,7 +314,7 @@ models:
   # So 32K of prompt costs ~15 min and 128K ~60 min before the first token. An
   # 85K-token retrieval test was abandoned after timing out at 30 min.
   #
-  # This is NOT the side-prefix binary and NOT a flag. Control, same ~4.9K
+  # This is NOT the llama.cpp build and NOT a flag. Control, same ~4.9K
   # prompt, ornith-1.5-9b on both builds:
   #     b12638  759.8 tok/s prefill, 64.5 tok/s decode
   #     b10360  714.8 tok/s prefill, 66.0 tok/s decode
@@ -339,7 +368,7 @@ models:
     macros:
       default_ctx: 131072
     cmd: |
-      ${server-chat-next}
+      ${server-chat-f16kv}
       -m ${models_dir}/inkling-2-mini.gguf
       --mmproj ${models_dir}/inkling-2-mini.mmproj.gguf
       -np 1

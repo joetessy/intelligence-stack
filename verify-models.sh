@@ -7,7 +7,6 @@ set -u
 MODELS_DIR="${MODELS_DIR:-$HOME/models}"
 PORT=8099
 HOST=127.0.0.1
-LLAMA_SERVER="$(command -v llama-server)"
 
 GREEN='\033[0;32m'; RED='\033[0;31m'; YEL='\033[1;33m'; DIM='\033[2m'; NC='\033[0m'
 pass=0; fail=0; declare -a FAILED
@@ -17,14 +16,21 @@ EMBED_MODELS=" bge-m3 nomic-embed-text "
 # Vision models (load with matching .mmproj.gguf)
 VISION_MODELS=" moondream qwen3.8-27b huihui-qwen3.8-27b-abliterated ornith-1.5-9b deepseek-v4-pro-9b inkling-2-mini "
 
-# Models whose architecture needs a newer llama.cpp than the brew build, served
-# from a side prefix rather than by upgrading the one all the others are tuned
-# on. inkling-2-mini (arch inkling2_loop) needs the loop-slot scale fix from
-# llama.cpp PR 32704 (merged 2026-11-21); brew's 1.0.0 is tagged 2026-11-13 and
-# predates Inkling 2 entirely. Keep this in step with the macro in
-# llama-swap/config.yaml.
-NEXT_SERVER="${NEXT_SERVER:-$HOME/opt/llama.cpp-b12638/llama-b12638/llama-server}"
-NEXT_MODELS=" inkling-2-mini "
+# Test with the SAME self-contained llama.cpp that llama-swap serves with, not
+# whatever `command -v llama-server` finds. Two reasons:
+#   1. inkling-2-mini (arch inkling2_loop) needs llama.cpp PR 32704, merged
+#      2026-11-21; brew's 1.0.0 is tagged 2026-11-13 and predates Inkling 2.
+#   2. more importantly, brew's llama.cpp links the SHARED ggml formula by
+#      absolute path, and `brew install whisper-cpp` upgrading ggml to 1.0.0
+#      broke every brew llama-server with
+#      "dyld: Library not loaded: .../libggml.0.dylib". Verifying against a
+#      binary the stack does not actually use would have missed that entirely.
+# Keep this path in step with the macros in llama-swap/config.yaml.
+LLAMA_SERVER="${LLAMA_SERVER:-$HOME/opt/llama.cpp-b12638/llama-b12638/llama-server}"
+if [[ ! -x "$LLAMA_SERVER" ]]; then
+  echo "llama-server not found at $LLAMA_SERVER" >&2
+  exit 1
+fi
 
 is_in() { case "$2" in *" $1 "*) return 0;; esac; return 1; }
 
@@ -36,16 +42,6 @@ check() {
   local -a extra=()
   local kind="chat"
 
-  local server="$LLAMA_SERVER"
-  if is_in "$stem" "$NEXT_MODELS"; then
-    server="$NEXT_SERVER"
-    if [[ ! -x "$server" ]]; then
-      printf "  %-52s " "$stem [skip]"
-      echo -e "${YEL}SKIP (needs $server)${NC}"
-      return
-    fi
-  fi
-
   if is_in "$stem" "$EMBED_MODELS"; then
     extra+=(--embeddings); kind="embed"
   elif is_in "$stem" "$VISION_MODELS"; then
@@ -54,10 +50,9 @@ check() {
     extra+=(--flash-attn on --cache-type-k q8_0 --cache-type-v q8_0)
   fi
 
-  [[ "$server" != "$LLAMA_SERVER" ]] && kind="$kind,next"
   printf "  %-52s " "$stem [$kind]"
 
-  "$server" -m "$gguf" "${extra[@]}" --host "$HOST" --port "$PORT" \
+  "$LLAMA_SERVER" -m "$gguf" "${extra[@]}" --host "$HOST" --port "$PORT" \
     -ngl auto -c 2048 --no-webui > "$log" 2>&1 &
   local pid=$!
 
