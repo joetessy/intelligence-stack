@@ -16,3 +16,6 @@ __pycache__/
 
 # Open WebUI data (Docker volume, not in repo, but just in case)
 open-webui-data/
+
+# Raw eval runs: regenerable, and they pile up. Findings live in evals/RESULTS.md
+evals/results/
