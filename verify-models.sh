@@ -14,7 +14,7 @@ pass=0; fail=0; declare -a FAILED
 # Embedding models (need --embeddings; tested via /v1/embeddings)
 EMBED_MODELS=" bge-m3 nomic-embed-text "
 # Vision models (load with matching .mmproj.gguf)
-VISION_MODELS=" moondream qwen3.8-27b huihui-qwen3.8-27b-abliterated ornith-1.5-9b deepseek-v4-pro-9b inkling-2-mini qwen4-35b-a3b "
+VISION_MODELS=" moondream qwen3.8-27b huihui-qwen3.8-27b-abliterated ornith-1.5-9b deepseek-v4-pro-9b inkling-2-mini qwen4-35b-a3b huihui-qwen4-35b-a3b-abliterated "
 
 # Test with the SAME self-contained llama.cpp that llama-swap serves with, not
 # whatever `command -v llama-server` finds. Two reasons:

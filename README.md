@@ -180,7 +180,8 @@ evicted by a chat model.
 |-------|-----|
 | `qwen4-35b-a3b` | **Default chat pick**: sparse MoE, 3B of 35B active, vision, 128K ctx. ~80 tok/s |
 | `qwen3.8-27b` | Previous flagship: dense 27B, chat, vision, tool calling, thinking. ~20 tok/s |
-| `huihui-qwen3.8-27b-abliterated` | Same as the 27B, abliterated |
+| `huihui-qwen4-35b-a3b-abliterated` | Abliterated Qwen4 (huihui, layers 3–31) — backs the **Unfiltered 4** workspace model. ~75 tok/s |
+| `huihui-qwen3.8-27b-abliterated` | Abliterated 27B — backs the older **Unfiltered** workspace model |
 | `qwen3-coder-30b-a3b` | MoE coder for agents — 3B active, ~90 tok/s |
 | `inkling-2-mini` | 26B looped MoE. Short prompts only — ~37 tok/s prefill, see the config |
 | `deepseek-v4-pro-9b`, `ornith-1.5-9b` | Small 9B VL models |

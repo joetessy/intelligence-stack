@@ -266,6 +266,35 @@ models:
     name: "Qwen4 35B-A3B (chat + vision, 128K)"
     description: "Sparse MoE 35B/3B-active VL — ~4x the 27B's decode, 128K context, tool calling"
 
+  # Abliterated Qwen4, from huihui-ai — the same people who made the
+  # huihui-qwen3.8-27b-abliterated entry further down, so the pair mirrors the
+  # 3.8 pair. Backs the "Unfiltered 4" workspace model in Open WebUI.
+  #
+  # Same quant, flags and footprint as the base qwen4-35b-a3b above; read that
+  # entry for the --lazy-mode finding, the PLE explanation and the speeds.
+  #
+  # IT REALLY IS ABLATED, which is worth writing down because the repo looks
+  # like a plain mirror: the GGUFs sit in an unsloth/ subfolder, the filenames
+  # never say "abliterated", the size ladder matches unsloth's base byte for
+  # byte, and the README says the quants "come from unsloth/Qwen4-35B-A3B-GGUF".
+  # The hashes settle it:
+  #   split 1   base 9ac1d6d2...1832   huihui 4870d37a...a0df   DIFFERS
+  #   split 2   419b9385...c4b4 in BOTH                         IDENTICAL
+  # which is exactly what the README's "only ablated layers 3-31" of 41 blocks
+  # predicts -- the touched layers live in split 1, and the untouched tensors
+  # re-quantize to identical bytes. The identical half is the evidence, not a
+  # warning. Its mmproj differs from the base model's too (db3ccef7 vs
+  # 3805de49), so it gets its own projector rather than sharing.
+  "huihui-qwen4-35b-a3b-abliterated":
+    macros:
+      default_ctx: 131072
+    cmd: |
+      ${server-chat}
+      -m ${models_dir}/huihui-qwen4-35b-a3b-abliterated.gguf
+      --mmproj ${models_dir}/huihui-qwen4-35b-a3b-abliterated.mmproj.gguf
+    name: "Qwen4 35B-A3B abliterated (chat + vision, 128K)"
+    description: "Abliterated Qwen4 — huihui-ai, layers 3-31 ablated; backs the Unfiltered 4 workspace model"
+
   # ── 9B vision-language chat models (added 2026-11-19) ─────────────────────
   # Both are Qwen3.5-architecture VL models (model_type qwen3_5, 32 layers,
   # 262K native ctx — served at 32K here), so they load on the same b10360
@@ -528,6 +557,7 @@ routing:
             - "deepseek-v4-pro-9b"
             - "inkling-2-mini"
             - "qwen4-35b-a3b"
+            - "huihui-qwen4-35b-a3b-abliterated"
 
 hooks:
   on_startup:
