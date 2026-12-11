@@ -178,11 +178,20 @@ evicted by a chat model.
 
 | Model | Use |
 |-------|-----|
-| `qwen3.8-27b` | Flagship: chat, vision, tool calling, thinking. ~20 tok/s |
-| `huihui-qwen3.8-27b-abliterated` | Same model, abliterated |
+| `qwen4-35b-a3b` | **Default chat pick**: sparse MoE, 3B of 35B active, vision, 128K ctx. ~80 tok/s |
+| `qwen3.8-27b` | Previous flagship: dense 27B, chat, vision, tool calling, thinking. ~20 tok/s |
+| `huihui-qwen3.8-27b-abliterated` | Same as the 27B, abliterated |
 | `qwen3-coder-30b-a3b` | MoE coder for agents — 3B active, ~90 tok/s |
+| `inkling-2-mini` | 26B looped MoE. Short prompts only — ~37 tok/s prefill, see the config |
+| `deepseek-v4-pro-9b`, `ornith-1.5-9b` | Small 9B VL models |
 | `command-r7b-arabic` | Arabic 7B for the Prisoners pipeline, 4 parallel slots |
 | `bge-m3`, `nomic-embed-text` | Embeddings |
+
+`qwen4-35b-a3b` supersedes `qwen3.8-27b` for most chat: ~4x the decode speed,
+a 128K window that is actually usable (~1190 tok/s prefill), and stronger
+reported agentic scores. The 27B stays because it is dense — a different
+failure mode — and because the Qwen4 numbers above are measured while its
+quality is not.
 
 ### Speculative decoding
 

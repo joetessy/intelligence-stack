@@ -60,7 +60,7 @@ macros:
   default_ctx: 16384
 
   # ALL THREE server-* macros below deliberately use the SELF-CONTAINED
-  # llama.cpp at ~/opt/llama.cpp-b12638/, not /opt/homebrew/bin/llama-server.
+  # llama.cpp at ~/opt/llama.cpp-b13171/, not /opt/homebrew/bin/llama-server.
   #
   # WHY (2026-11-22, learned the hard way): brew's llama.cpp links against the
   # SHARED `ggml` formula by absolute path:
@@ -84,18 +84,29 @@ macros:
   #
   # !! THE HEADER'S SPEED NUMBERS WERE MEASURED ON b10360 AND ARE NOW STALE. !!
   # The ngram-mod figures (coder 88.9 -> 308 tok/s) and the MTP rejection both
-  # need re-measuring on this build. Spot-checked on b12638 and all fine:
-  # qwen3.5-2b, command-r7b-arabic, ornith-1.5-9b, bge-m3, plus all 11 via
-  # verify-models.sh. Sanity check on a ~4.9K prompt, ornith-1.5-9b:
+  # need re-measuring on the current build. Sanity check on a ~4.9K prompt with
+  # ornith-1.5-9b showed the move off brew is not a regression:
   #   b12638  759.8 tok/s prefill, 64.5 tok/s decode
   #   b10360  714.8 tok/s prefill, 66.0 tok/s decode
-  # so the move is not a regression, but the tuned numbers are unverified.
+  # but the tuned numbers themselves are still unverified.
+  #
+  # BUILD HISTORY, newest first. Bumping this is a one-line change per macro
+  # because the build is self-contained -- that is the whole point of the
+  # arrangement above. Keep the old directory until the new one is verified;
+  # rolling back is the same one-line change.
+  #   b13171 (2026-12-11) current. Needed for qwen4-35b-a3b: llama.cpp grew a
+  #     separate `qwen4` arch in "model: qwen4" (#33626, merged 2026-12-03),
+  #     which b12638 predates -- b12638 has only the older `qwen4exp` family
+  #     added in August for Qwen3.8-Flash-Next, so it cannot load Qwen4.
+  #     Re-verified: all 11 pre-existing models PASS via verify-models.sh.
+  #   b12638 (2026-11-22) added for inkling-2-mini.
+  #   b10360 (brew) retired 2026-11-22, broken by the ggml upgrade above.
 
   # Shared llama-server invocation for chat / vision models. `>` folds this to a
   # single line. Per-model `cmd` appends -m (and --mmproj for vision).
   #   --jinja enables native tool/function calling (MCP filesystem, terminal).
   server-chat: >
-    ${env.HOME}/opt/llama.cpp-b12638/llama-b12638/llama-server
+    ${env.HOME}/opt/llama.cpp-b13171/llama-b13171/llama-server
     --port ${PORT}
     --host 127.0.0.1
     --flash-attn on
@@ -108,7 +119,7 @@ macros:
   # As server-chat but with f16 KV instead of q8_0. Only inkling-2-mini uses it;
   # the reason is on that model's entry below.
   server-chat-f16kv: >
-    ${env.HOME}/opt/llama.cpp-b12638/llama-b12638/llama-server
+    ${env.HOME}/opt/llama.cpp-b13171/llama-b13171/llama-server
     --port ${PORT}
     --host 127.0.0.1
     --flash-attn on
@@ -125,7 +136,7 @@ macros:
   # means the process survives while the first RAG query re-reads from disk.
   # Never add this to server-chat: it would wire the big swap models.
   server-embed: >
-    ${env.HOME}/opt/llama.cpp-b12638/llama-b12638/llama-server
+    ${env.HOME}/opt/llama.cpp-b13171/llama-b13171/llama-server
     --port ${PORT}
     --host 127.0.0.1
     --embeddings
@@ -197,6 +208,63 @@ models:
       --spec-type ngram-mod
     name: "Qwen3.8 27B (chat + vision)"
     description: "Flagship dense 27B VL — thinking mode, tool calling, image/video understanding"
+
+  # ── Qwen4-35B-A3B (added 2026-12-11) ─────────────────────────────────────
+  # Released 2026-12-03. Sparse MoE: 256 experts, 8 active (~3B of 35B), 41
+  # blocks, vision-capable, 1M native context. This is the fastest chat model
+  # here by a wide margin and should generally be preferred over qwen3.8-27b:
+  #
+  #   MEASURED (b13171, 32K unless noted, ~2 GB swap in use so these are soft)
+  #     decode    76.8-79.1 tok/s   vs the dense 27B's 20.4  -> ~4x
+  #     prefill   1102-1198 tok/s   (4,876-token prompt)
+  #     load      2-3 s warm
+  #     RSS       21.4 GB at 32K, 23.8 GB at 131072
+  #     tools     native tool calls work via --jinja (verified direct and :9292)
+  #
+  # 128K IS REAL HERE, unlike inkling-2-mini. Only ~10 of 41 layers use full
+  # attention (full_attention_interval 4; the rest are recurrent with fixed
+  # state) and there are just 2 KV heads, so the whole window costs ~2.4 GB over
+  # 32K. At ~1190 tok/s a full 128K prompt prefills in ~110 s, which is usable
+  # rather than theoretical -- compare inkling at ~37 tok/s prefill.
+  #
+  # WHY THE FILE IS 32 GB FOR A "35B" MODEL: ~12 GB of it is a per-layer
+  # embedding table -- 16 head tables of ~10M rows x 128 dims, straight out of
+  # the GGUF header (ple.head_vocab_sizes, embedding_length_per_layer_input).
+  # Gemma-3n-style PLE. llama.cpp has --lazy-mode for exactly this.
+  #
+  # NO --lazy-mode FLAG IS SET, deliberately, and the reason is the opposite of
+  # what you would expect. Measured all three at 32K:
+  #     auto (default)  RSS 21.39 GB   decode 76.8   load 10.1 s
+  #     on              RSS 21.69 GB   decode 78.9   load  2.0 s
+  #     off             RSS 15.55 GB   decode 69.8   load 12.1 s
+  # "off" keeps tensors resident yet uses 6 GB LESS, because with lazy loading
+  # the mmap'd pages that get touched count toward RSS. So the flag does not
+  # trade memory for speed the way its help text implies. The load times are
+  # confounded by page-cache warming across runs (the first case ran cold), and
+  # the decode spread may be noise on single samples. Everything fits either
+  # way, so the upstream default is kept. If memory ever gets tight, add
+  # --lazy-mode off: it is the LOW-memory option, at maybe 10% less decode.
+  #
+  # NEEDS b13171. b12638 has only the older `qwen4exp` arch (added 2026-08-27
+  # for Qwen3.8-Flash-Next); the separate `qwen4` arch arrived in #33626 on
+  # 2026-12-03. Downloaded as unsloth UD-IQ4_XS in two splits and merged with
+  # llama-gguf-split; both splits sha256-verified.
+  #
+  # Reportedly much stronger than the 27B on agentic work (DeepSWE v1.1 61.8 vs
+  # 42.2; Terminal Bench 4.1 21.2 vs 5.6) but those are secondary sources
+  # repeating the launch chart, not measured here. Independent testing flags
+  # heavy verbosity (~175M output tokens against a ~96M median), so expect long
+  # answers; thinking is on by default and content is NOT suppressed (a 400-token
+  # budget returned 545 chars of content plus 602 of reasoning, finish=stop).
+  "qwen4-35b-a3b":
+    macros:
+      default_ctx: 131072
+    cmd: |
+      ${server-chat}
+      -m ${models_dir}/qwen4-35b-a3b.gguf
+      --mmproj ${models_dir}/qwen4-35b-a3b.mmproj.gguf
+    name: "Qwen4 35B-A3B (chat + vision, 128K)"
+    description: "Sparse MoE 35B/3B-active VL — ~4x the 27B's decode, 128K context, tool calling"
 
   # ── 9B vision-language chat models (added 2026-11-19) ─────────────────────
   # Both are Qwen3.5-architecture VL models (model_type qwen3_5, 32 layers,
@@ -279,7 +347,7 @@ models:
   # Inkling-2-Mini specifically 2026-11-20 (#32694), so `brew upgrade` does not
   # help and would only put the other eight models on an untested build. The
   # official b12638 macos-arm64 release is unpacked at
-  # ~/opt/llama.cpp-b12638/, which the whole stack now uses (see the macros).
+  # ~/opt/llama.cpp-b13171/, which the whole stack now uses (see the macros).
   # b12638 was spot-checked against qwen3.5-2b, command-r7b-arabic,
   # ornith-1.5-9b and bge-m3 (all load and generate, ngram-mod and q8_0 KV
   # included), so a whole-stack move is *possible* — but the tuning numbers in
@@ -459,6 +527,7 @@ routing:
             - "ornith-1.5-9b"
             - "deepseek-v4-pro-9b"
             - "inkling-2-mini"
+            - "qwen4-35b-a3b"
 
 hooks:
   on_startup:

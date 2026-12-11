@@ -14,7 +14,7 @@ pass=0; fail=0; declare -a FAILED
 # Embedding models (need --embeddings; tested via /v1/embeddings)
 EMBED_MODELS=" bge-m3 nomic-embed-text "
 # Vision models (load with matching .mmproj.gguf)
-VISION_MODELS=" moondream qwen3.8-27b huihui-qwen3.8-27b-abliterated ornith-1.5-9b deepseek-v4-pro-9b inkling-2-mini "
+VISION_MODELS=" moondream qwen3.8-27b huihui-qwen3.8-27b-abliterated ornith-1.5-9b deepseek-v4-pro-9b inkling-2-mini qwen4-35b-a3b "
 
 # Test with the SAME self-contained llama.cpp that llama-swap serves with, not
 # whatever `command -v llama-server` finds. Two reasons:
@@ -26,7 +26,7 @@ VISION_MODELS=" moondream qwen3.8-27b huihui-qwen3.8-27b-abliterated ornith-1.5-
 #      "dyld: Library not loaded: .../libggml.0.dylib". Verifying against a
 #      binary the stack does not actually use would have missed that entirely.
 # Keep this path in step with the macros in llama-swap/config.yaml.
-LLAMA_SERVER="${LLAMA_SERVER:-$HOME/opt/llama.cpp-b12638/llama-b12638/llama-server}"
+LLAMA_SERVER="${LLAMA_SERVER:-$HOME/opt/llama.cpp-b13171/llama-b13171/llama-server}"
 if [[ ! -x "$LLAMA_SERVER" ]]; then
   echo "llama-server not found at $LLAMA_SERVER" >&2
   exit 1
