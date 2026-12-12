@@ -46,14 +46,22 @@ tank arithmetic and the weekday calculation all wrong without it.
 
 This mattered directly for the `unfiltered` and `unfiltered-4` workspace
 models, which both set `enable_thinking: false` and so gave up that accuracy on
-anything needing reasoning. **Both now run with thinking on and
-`max_tokens: 8192`**, declared in `provision-webui.sh`. The budget matters as
-much as the flag: Qwen4 with thinking on and a 40-token budget returns *empty
-content*, because the budget is spent before the answer starts. That original
-observation is what put `false` in the preset — a budget problem misread as a
-thinking problem.
+anything needing reasoning. **Both now run with thinking on,
+`max_tokens: 8192` and an explicit `reasoning_effort`**, declared in
+`provision-webui.sh`. The budget matters as much as the flag: Qwen4 with
+thinking on and a 40-token budget returns *empty content*, because the budget
+is spent before the answer starts. That original observation is what put
+`false` in the preset — a budget problem misread as a thinking problem.
 
-### 2. The 27B hangs on some coding tasks, and thinking is the cause
+One caveat on the table above, which the effort sweep in finding 2 exposed:
+these two columns are **not a matched comparison**. "Thinking on" means
+whatever each template defaults to, and the defaults differ — `xhigh` for the
+27B, `high` for Qwen4. So the 27B ran at its ceiling and Qwen4 one rung below
+its own. The headline conclusion survives (thinking beats model choice either
+way), but the 13-against-21 gap is partly an artifact of that asymmetry, not
+purely a property of the models.
+
+### 2. The 27B hangs on some coding tasks — and the cause is *maximum* effort, not thinking
 
 Two of four code tasks failed on the 27B with thinking on — not wrong answers,
 **no answer at all**:
@@ -65,25 +73,39 @@ Two of four code tasks failed on the 27B with thinking on — not wrong answers,
 | 8192 tok (E3 only) | 28,105 ch | 0 ch | 444 s |
 
 More room produced proportionally more reasoning and still nothing. It is a
-runaway loop, not a truncation artifact — fully reproducible across both runs
-and all three budgets.
+runaway loop, not a truncation artifact — reproducible across every budget.
 
-The Unfiltered preset's system prompt ends with "think briefly then answer",
-which helps but does not fix it. On `huihui-qwen3.8-27b-abliterated` at temp
-0.7 and a 4000 budget, `E1_parse_duration` terminated *with* that prompt
-(10,912 ch reasoning, 444 ch content, `stop`) and looped *without* it (13,595
-ch, 0 content, `length`). `E3_rle_roundtrip` looped either way. So the preset
-nudge rescues the milder case and nothing rescues the worse one — which is why
-the 27B-backed preset can still hang on code-heavy requests even with the
-8192 budget.
+**This was originally written up as the price of thinking. It is not.** Both
+Qwen templates resolve `reasoning_effort` when a request does not set it, and
+the 27B's default is `xhigh` — its *maximum*, which injects "think carefully
+through the task, validate key assumptions, consider plausible alternatives."
+So every thinking-on run above, and the preset as first shipped, was a maximum
+effort run. Proof is in `prompt_tokens` for a one-word prompt: unset and
+`xhigh` both cost 53, `low` 41, `medium` 11 (medium injects nothing at all).
 
-With thinking **off** the same model writes all four functions correctly in
-8.6 s, 6.2 s, 11.3 s and 4.9 s. The capability was never missing.
+Sweeping the three settings on `huihui-qwen3.8-27b-abliterated` over
+`instruct` + `reason` + `code` (15 tasks, temp 0) settles it:
 
-The two that loop (`E1_parse_duration`, `E3_rle_roundtrip`) are the two with the
-most edge cases in the spec; the two simpler ones never looped. Qwen4 never
-looped on any of them, and is also 8x faster on code with thinking off
-(19.6 s -> 2.4 s) at the same 4/4.
+| effort | score | median reasoning | longest call | empty answers | total wall |
+|---|---|---|---|---|---|
+| `xhigh` (the default) | 14/15 | 697 ch | 293.7 s | **1** | 9.9 min |
+| `medium` | 14/15 | 473 ch | 75.2 s | 0 | 5.1 min |
+| **`low`** | **15/15** | 514 ch | 45.0 s | **0** | **3.3 min** |
+
+`E3_rle_roundtrip` — 294 s and 14,163 chars of reasoning for nothing at
+`xhigh` — passes at `low` in 29 s, and 12/12 across three repeats. `low` is
+the only setting that scores everything, and it is 3x faster.
+
+Note that `low` is not simply less thinking: its median reasoning (514 ch)
+is *above* `medium`'s (473 ch), and on easy reasoning tasks it sometimes
+emits more than `xhigh` does (B4_ordering: 1,024–1,776 ch against 885–1,027).
+The short instruction redirects the reasoning rather than truncating it, which
+is why it converges where the long one does not.
+
+With thinking **off** the same model also writes all four functions correctly,
+so the capability was never missing — but `low` keeps the +21 points that
+thinking buys. The reasoning category holds 6/6 at `low` at temp 0.7, same as
+`xhigh`. There is no longer a reason to choose between an answer and a hang.
 
 ### 3. Qwen4's hybrid attention does not hurt retrieval
 
@@ -117,12 +139,23 @@ second opinion available.
    runaway-loop failure mode, and it loads in 0.3 s against 16 s.
 2. **Leave thinking on for chat and reasoning.** It is the single largest lever
    in this whole table.
-3. **Turn thinking off for code.** On the 27B it is the difference between an
-   answer and a hang; on Qwen4 it is 8x faster for the same result.
-4. **The Unfiltered presets now run with thinking on** and `max_tokens: 8192`,
-   declared in `provision-webui.sh` rather than living only in the DB. Expect
-   the 27B-backed one to hang on some code-heavy requests (see below); send
-   those to Coder or Unfiltered 4.
+3. **Set `reasoning_effort: "low"`, and never leave it unset.** This replaces
+   the earlier advice to turn thinking off for code, which traded away the +21
+   points to dodge the hang. `low` keeps both: on the 27B it scores 15/15
+   against `xhigh`'s 14/15 and is 3x faster, and it is the setting that ends
+   the runaway loop. On Qwen4 it matches `high` for accuracy at half the wall
+   time and a fifth of the reasoning. Leaving it unset is not neutral — it
+   means `xhigh` on the 27B.
+4. **The Unfiltered presets now run thinking on, `reasoning_effort: "low"` and
+   `max_tokens: 8192`**, declared in `provision-webui.sh` rather than living
+   only in the DB. Verified through Open WebUI's own API, not just against
+   llama-swap: the preset's `prompt_tokens` is 171 for a one-word message,
+   matching a direct `low` call (171) and not a direct `xhigh` one (183), so
+   the value really does survive the hop. `E3_rle_roundtrip` through the
+   preset answered 6/6 times at temp 0.7 on the 27B — all `stop`, 22–52 s, no
+   empty replies — and was correct in 5 of those 6. A wrong answer in 23
+   seconds you can read is a different thing from a five-minute wait for
+   nothing, which is what the same request used to do.
 5. **Never send the 27B a long prompt.** 238 s of prefill for 32K makes it
    unusable for RAG or document work; that is what Qwen4 is for.
 6. **Keep the base 27B.** It is a genuinely different model, not a slow copy —
@@ -137,9 +170,15 @@ second opinion available.
 - **No prose quality.** Every grader is exact-match or an executed test. Tone,
   translation and long-form writing are not measured, and that is where a dense
   model's advantage would most plausibly show.
-- **One sample per task.** Temperature 0 and a fixed seed, so re-running gives
-  the same answers, but it does not map the variance at the temperature you
-  actually chat at (0.7).
+- **One sample per task, in the main table.** Temperature 0 and a fixed seed,
+  so a repeat returns byte-identical output — three reps of the code category
+  came back with the same reasoning length to the character. That makes it a
+  clean A/B of one parameter and useless for judging a single task's
+  reliability, and the difference is not academic: `A4_three_words` failed once
+  on Qwen4 at `low`, which read as a regression, and over five samples at
+  temp 0.7 scored **5/5 at `low` against 2/5 at `high`** — the opposite
+  conclusion. `evals/sample.py` exists for that re-test; anything that flips in
+  `compare.py` should go through it before it is believed.
 - **Launch-chart claims remain unverified.** The reported DeepSWE 61.8 against
   42.2 is not something this suite reproduces or contradicts; a 4-task code
   category is not DeepSWE.

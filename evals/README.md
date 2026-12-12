@@ -35,8 +35,9 @@ temperature 0 and a fixed seed. Useful variations:
 ```bash
 ./evals/run.py --models qwen4-35b-a3b,huihui-qwen4-35b-a3b-abliterated
 ./evals/run.py --cats reason,code
-./evals/run.py --no-thinking      # matches the Unfiltered workspace presets
-./evals/run.py --repeat 2         # same tasks twice, to see what is stable
+./evals/run.py --no-thinking              # no reasoning at all
+./evals/run.py --reasoning-effort low     # reasoning, but capped
+./evals/run.py --repeat 2                 # same tasks twice
 ```
 
 Then:
@@ -48,16 +49,42 @@ Then:
 which reads the newest file in `evals/results/` and prints per-category scores,
 a per-task comparison, every failure note, and the speed and verbosity figures.
 
+Two more scripts cover what `score.py` cannot:
+
+```bash
+./evals/compare.py evals/results/*-eff-*.jsonl     # several runs side by side
+./evals/sample.py 5 <model> high,low A4_three_words  # one task, temp 0.7, N times
+```
+
+`compare.py` lines up runs of the same tasks in columns, one per setting — that
+is how the reasoning_effort sweep was read. `sample.py` re-tests named tasks at
+temp 0.7 without a seed, which is the only way to tell a real regression from
+one unlucky deterministic sample.
+
 ## Things worth knowing before trusting a run
 
 - **Tasks are grouped by model, not interleaved.** llama-swap would otherwise
   reload the model on every call, which costs ~18 s for the 27B.
 - **Both models see byte-identical prompts.** The long-context filler is
   generated once per run and reused across models.
-- **Thinking is matched.** Both templates accept `enable_thinking`, so the
-  default run gives each model its best effort rather than comparing one
-  model's reasoning against another's bare answer. `reasoning_effort: "off"`
-  returns HTTP 500 on Qwen4 — use the boolean.
+- **Thinking is on by default, but "on" is not one setting.** Both templates
+  accept `enable_thinking`, and both *also* resolve `reasoning_effort` when
+  nothing asks for less — the 27B to `xhigh`, which is its maximum, and Qwen4
+  to `high`, which is not. So a plain thinking-on run is not matched across the
+  two models, and the first version of these results compared the 27B at full
+  effort against Qwen4 one rung down. `--reasoning-effort` makes it explicit.
+- **Supported effort values differ per template, and a wrong one is fatal.**
+  The 27B takes `xhigh`/`medium`/`low`, Qwen4 takes `xhigh`/`high`/`low`/`off`.
+  An unsupported value hits `raise_exception` in the Jinja template, which
+  llama.cpp returns as HTTP 500 before generating a token — there is no
+  fallback. `medium` on the 27B injects no instruction at all; `low` injects a
+  short one, and `xhigh` a long one, which you can see in `prompt_tokens`
+  (11, 41 and 53 for a one-word prompt).
+- **`reasoning_effort: "off"` is not broken on Qwen4**, despite what an earlier
+  version of this file said. Its template rejects `enable_thinking: true`
+  *together with* `reasoning_effort: "off"` as contradictory — a 500 from
+  sending both, not from the value. Use the boolean anyway; it is the control
+  both templates share.
 - **A `length` finish is recorded, not hidden.** A truncated answer scores as a
   fail, but `score.py` reports the truncation count separately so a budget
   problem is not mistaken for a reasoning problem.

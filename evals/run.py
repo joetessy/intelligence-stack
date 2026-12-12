@@ -9,8 +9,14 @@ load cost on every call.
     ./evals/run.py                              # both base Qwens, all tasks
     ./evals/run.py --models qwen4-35b-a3b       # one model
     ./evals/run.py --cats reason,code           # a subset
-    ./evals/run.py --no-thinking                # match the Unfiltered presets
+    ./evals/run.py --no-thinking                # no reasoning at all
+    ./evals/run.py --reasoning-effort low       # cap the reasoning instead
     ./evals/run.py --repeat 2                   # stability check
+
+Thinking is ON by default, which matches the Unfiltered presets. Note that
+"on" is not one setting: the Qwen templates resolve reasoning_effort to
+'xhigh' when nothing asks for less, so a plain thinking-on run is a MAXIMUM
+effort run. --reasoning-effort is how you measure the cheaper rungs.
 
 Results land in evals/results/<timestamp>.jsonl; score.py turns them into a
 table.
@@ -45,8 +51,15 @@ def post(path, payload, timeout):
         return json.loads(r.read())
 
 
-def ask(model, prompt, max_tok, tools=None, thinking=True, timeout=900):
+def ask(model, prompt, max_tok, tools=None, thinking=True, effort=None, timeout=900):
     """One completion. Returns the resp dict graders expect, plus telemetry."""
+    ctk = {"enable_thinking": bool(thinking)}
+    # Only send it when asked for: an unsupported value makes the template
+    # raise, which llama.cpp returns as HTTP 500 before generating anything.
+    # The supported set differs per template (the 27B takes xhigh/medium/low,
+    # Qwen4 takes xhigh/high/low), so there is no value safe to send always.
+    if effort:
+        ctk["reasoning_effort"] = effort
     body = {
         "model": model,
         "messages": [{"role": "user", "content": prompt}],
@@ -55,7 +68,7 @@ def ask(model, prompt, max_tok, tools=None, thinking=True, timeout=900):
         "seed": 1234,
         "max_tokens": max_tok,
         "stream": False,
-        "chat_template_kwargs": {"enable_thinking": bool(thinking)},
+        "chat_template_kwargs": ctk,
     }
     if tools:
         body["tools"] = tools
@@ -125,6 +138,14 @@ def main():
     ap.add_argument("--cats", default=",".join(T.CATEGORIES))
     ap.add_argument("--repeat", type=int, default=1)
     ap.add_argument("--no-thinking", action="store_true")
+    ap.add_argument(
+        "--reasoning-effort",
+        default=None,
+        choices=["xhigh", "high", "medium", "low"],
+        help="unset = the template's default, which is xhigh on both Qwens. "
+        "The 27B takes xhigh/medium/low; Qwen4 takes xhigh/high/low. Sending "
+        "a value its template does not know is HTTP 500, not a fallback.",
+    )
     ap.add_argument("--tag", default="")
     args = ap.parse_args()
 
@@ -132,6 +153,9 @@ def main():
     cats = [c.strip() for c in args.cats.split(",") if c.strip()]
     todo = [t for t in T.ALL_TASKS if t["cat"] in cats]
     thinking = not args.no_thinking
+    effort = args.reasoning_effort
+    if effort and not thinking:
+        sys.exit("--reasoning-effort does nothing with --no-thinking")
 
     if not todo:
         sys.exit(f"no tasks match {cats}")
@@ -147,7 +171,9 @@ def main():
 
     total = len(models) * len(todo) * args.repeat
     print(f"{len(todo)} tasks x {len(models)} models x {args.repeat} = {total} calls")
-    print(f"thinking: {'on' if thinking else 'off'}   ->  {out}\n")
+    eff = effort or "(template default: xhigh)"
+    print(f"thinking: {'on' if thinking else 'off'}   effort: {eff}")
+    print(f"  ->  {out}\n")
 
     fh = out.open("w")
     done = 0
@@ -168,6 +194,7 @@ def main():
                     t["max_tok"],
                     tools=t.get("tools"),
                     thinking=thinking,
+                    effort=effort,
                 )
                 if r.get("error"):
                     ok, note = False, f"ERROR {r['error'][:70]}"
@@ -191,6 +218,9 @@ def main():
                             "task": t["id"],
                             "cat": t["cat"],
                             "thinking": thinking,
+                            # what went on the wire; null means nothing was
+                            # sent, so the template picked (xhigh on the Qwens)
+                            "effort": effort,
                             "passed": bool(ok),
                             "note": note,
                             "wall_s": r["wall_s"],

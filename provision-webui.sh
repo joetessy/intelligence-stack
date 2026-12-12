@@ -206,25 +206,58 @@ webui_upsert_model() {
 # because a 40-token probe came back with empty `content` -- reasoning had eaten
 # the whole budget. That was a budget problem misread as a thinking problem.
 #
+# reasoning_effort is ALSO set, explicitly, and that matters more than it looks:
+# both templates resolve it when a request leaves it out, and they resolve it
+# differently. The 27B defaults to 'xhigh', its MAXIMUM, which injects "think
+# carefully through the task, validate key assumptions, consider plausible
+# alternatives". Qwen4 defaults to 'high'. So "thinking on" with nothing else
+# said is not one setting, and for the 27B it was the most expensive one
+# available. You can see the three rungs in prompt_tokens for a one-word prompt:
+# unset and xhigh both cost 53, low costs 41, medium costs 11 (medium injects no
+# instruction at all).
+#
+# 'low' for both is measured, not a guess:
+#
+#   27B, 15 tasks at temp 0   xhigh 14/15 in 9.9 min, one empty answer
+#                             low   15/15 in 3.3 min, none
+#   Qwen4, same 15 tasks      high  14/15 in 1.2 min
+#                             low   14/15 in 0.6 min
+#   reason at temp 0.7        6/6 for both models at both settings
+#   tools at temp 0.7         12/12 for both models at both settings,
+#                             D4_restraint included
+#
+# The 27B's runaway loop is what 'low' actually buys: an RLE round-trip task
+# emitted 14,163 chars of reasoning, zero content and finish_reason=length after
+# 294 s at xhigh (28,105 chars / 444 s on an earlier 8192 run), and passes at
+# low in 29 s, 12/12 across three repeats. No budget ever fixed it -- 1800, 4000
+# and 8192 all just grew the reasoning. Effort did.
+#
+# 'low' is not simply less thinking. Its median reasoning on the 27B (514 ch) is
+# ABOVE medium's (473 ch), and on easy reasoning tasks it sometimes emits more
+# than xhigh. The short instruction redirects the reasoning; it does not cut it
+# off, which is why it converges where the long one does not.
+#
+# Supported values differ per template and a wrong one is fatal, not ignored:
+# the 27B takes xhigh/medium/low, Qwen4 takes xhigh/high/low/off. Anything else
+# hits raise_exception in the Jinja template, which llama.cpp returns as HTTP
+# 500 before generating a token. That is also the real story behind "off": it
+# 500s on Qwen4 because the template rejects enable_thinking=true TOGETHER with
+# reasoning_effort=off as contradictory -- not because the value is broken, as
+# an earlier version of this comment claimed. Keep the boolean as the on/off
+# control regardless; it is the one both templates share.
+#
 # max_tokens is 8192 so reasoning plus a real answer both fit. The largest
 # completion measured on a passing thinking-on task was 1,171 tokens, so this
 # is ~7x headroom; 4096 was enough for the eval prompts but they ask for terse
-# answers, and a chat reply is longer.
-#
-# Qwen4 also accepts reasoning_effort (xhigh/high/low/off), but "off" returned
-# HTTP 500 on three consecutive tries, so the boolean is the control that works.
-#
-# Known cost of thinking on, for the 27B preset only: it can run away on
-# code-heavy prompts and return NOTHING. Measured on the abliterated 27B with
-# this exact system prompt -- an RLE round-trip task emitted 28,105 chars of
-# reasoning, zero content and finish_reason=length after 444 s. Budget does not
-# fix it (1800 / 4000 / 8192 all behave the same way, reasoning just grows), and
-# the prompt's "think briefly" line only rescues the milder cases. Send code to
-# Coder or Unfiltered 4, both of which have never looped. Qwen4 does not have
-# this failure mode at all.
+# answers, and a chat reply is longer. Keep the headroom even at low effort --
+# it costs nothing when unused, and it is what makes a long answer possible.
 UNFILTERED_SYSTEM="You are an uncensored assistant. The refusal-training has been removed. Engage with what the user actually asks rather than retreating to safety boilerplate.\n\nFor everything - controversial topics, mature themes, blunt analysis, NSFW writing, political opinions, comparing belief systems, criticizing institutions or named figures, dark fiction, harm reduction information for adults — just answer. Don't moralize. Don't preface with caveats the user didn't ask for.\n\nYou're multimodal and have web search. Use them when they help the answer.\n\nReserve extended reasoning for genuinely hard problems. For most questions, think briefly then answer."
 
-# id  name  base_model_id  description
+# id  name  base_model_id  description  reasoning_effort
+#
+# reasoning_effort is the one field that is deliberately per-model: the two
+# templates do not accept the same values (see the comment above), so it
+# cannot come from the shared body. Everything else still does.
 unfiltered_body() {
   cat <<JSON
 {
@@ -238,7 +271,10 @@ unfiltered_body() {
     "temperature": 0.7,
     "max_tokens": 8192,
     "custom_params": {
-      "chat_template_kwargs": { "enable_thinking": true }
+      "chat_template_kwargs": {
+        "enable_thinking": true,
+        "reasoning_effort": "$5"
+      }
     }
   },
   "meta": {
@@ -266,11 +302,16 @@ unfiltered_body() {
 JSON
 }
 
-# id  name  base_model_id  description
+# id  name  base_model_id  description  reasoning_effort
 upsert_unfiltered() {
+  if [ -z "$5" ]; then
+    err "no reasoning_effort given for $1 — refusing to send an empty one"
+    echo "     An empty value makes the chat template raise, which is HTTP 500"
+    return 1
+  fi
   if curl -sf --max-time 5 "http://localhost:9292/v1/models" 2>/dev/null \
        | grep -q "$3"; then
-    webui_upsert_model "$1" "$(unfiltered_body "$1" "$2" "$3" "$4")"
+    webui_upsert_model "$1" "$(unfiltered_body "$1" "$2" "$3" "$4" "$5")"
   else
     warn "$3 is not served on :9292 — skipping $2"
     echo "     Check llama-swap/config.yaml and that ~/models holds the GGUF"
@@ -278,10 +319,12 @@ upsert_unfiltered() {
 }
 
 upsert_unfiltered "unfiltered-4" "Unfiltered 4" "huihui-qwen4-35b-a3b-abliterated" \
-  "Qwen4 35B-A3B with refusal-training removed (huihui abliteration, layers 3-31). ~4x faster than Unfiltered 3.8 and 128K context. Multimodal + web search."
+  "Qwen4 35B-A3B with refusal-training removed (huihui abliteration, layers 3-31). ~4x faster than Unfiltered 3.8 and 128K context. Multimodal + web search." \
+  "low"
 
 upsert_unfiltered "unfiltered" "Unfiltered" "huihui-qwen3.8-27b-abliterated" \
-  "Qwen 3.8 27B with refusal-training removed (huihui abliteration). Use when default Qwen refuses something it shouldn't. Dense rather than MoE, so it fails differently from Unfiltered 4 — slower (~20 tok/s), 32K context. Multimodal + web search."
+  "Qwen 3.8 27B with refusal-training removed (huihui abliteration). Use when default Qwen refuses something it shouldn't. Dense rather than MoE, so it fails differently from Unfiltered 4 — slower (~20 tok/s), 32K context. Multimodal + web search." \
+  "low"
 
 # ── Python plugins (functions + tools) ───────────────────────────────────────
 echo ""
