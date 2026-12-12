@@ -44,12 +44,14 @@ Turning thinking off costs Qwen4 13 points and the 27B 21 points. The 27B's
 reasoning score collapses from 100% to 17% — it gets the bat-and-ball trap, the
 tank arithmetic and the weekday calculation all wrong without it.
 
-This matters directly for the `unfiltered` and `unfiltered-4` workspace models,
-which both set `enable_thinking: false`. That setting is costing real accuracy
-on anything that needs reasoning. Turn it on there if the answers matter more
-than the reasoning clutter, and raise `max_tokens` with it — Qwen4 with
-thinking on and a 40-token budget returns *empty content*, because the budget
-is spent before the answer starts.
+This mattered directly for the `unfiltered` and `unfiltered-4` workspace
+models, which both set `enable_thinking: false` and so gave up that accuracy on
+anything needing reasoning. **Both now run with thinking on and
+`max_tokens: 8192`**, declared in `provision-webui.sh`. The budget matters as
+much as the flag: Qwen4 with thinking on and a 40-token budget returns *empty
+content*, because the budget is spent before the answer starts. That original
+observation is what put `false` in the preset — a budget problem misread as a
+thinking problem.
 
 ### 2. The 27B hangs on some coding tasks, and thinking is the cause
 
@@ -60,10 +62,20 @@ Two of four code tasks failed on the 27B with thinking on — not wrong answers,
 |---|---|---|---|
 | 1800 tok | 5,853 / 7,050 ch | 0 ch | 126 s / 109 s |
 | 4000 tok | 12,384 / 15,328 ch | 0 ch | 252 s / 242 s |
+| 8192 tok (E3 only) | 28,105 ch | 0 ch | 444 s |
 
 More room produced proportionally more reasoning and still nothing. It is a
-runaway loop, not a truncation artifact — and it is fully reproducible across
-both runs and both budgets.
+runaway loop, not a truncation artifact — fully reproducible across both runs
+and all three budgets.
+
+The Unfiltered preset's system prompt ends with "think briefly then answer",
+which helps but does not fix it. On `huihui-qwen3.8-27b-abliterated` at temp
+0.7 and a 4000 budget, `E1_parse_duration` terminated *with* that prompt
+(10,912 ch reasoning, 444 ch content, `stop`) and looped *without* it (13,595
+ch, 0 content, `length`). `E3_rle_roundtrip` looped either way. So the preset
+nudge rescues the milder case and nothing rescues the worse one — which is why
+the 27B-backed preset can still hang on code-heavy requests even with the
+8192 budget.
 
 With thinking **off** the same model writes all four functions correctly in
 8.6 s, 6.2 s, 11.3 s and 4.9 s. The capability was never missing.
@@ -107,8 +119,10 @@ second opinion available.
    in this whole table.
 3. **Turn thinking off for code.** On the 27B it is the difference between an
    answer and a hang; on Qwen4 it is 8x faster for the same result.
-4. **Fix the Unfiltered presets.** `enable_thinking: false` plus
-   `max_tokens: 4096` is costing accuracy for no benefit on reasoning work.
+4. **The Unfiltered presets now run with thinking on** and `max_tokens: 8192`,
+   declared in `provision-webui.sh` rather than living only in the DB. Expect
+   the 27B-backed one to hang on some code-heavy requests (see below); send
+   those to Coder or Unfiltered 4.
 5. **Never send the 27B a long prompt.** 238 s of prefill for 32K makes it
    unusable for RAG or document work; that is what Qwen4 is for.
 6. **Keep the base 27B.** It is a genuinely different model, not a slow copy —
