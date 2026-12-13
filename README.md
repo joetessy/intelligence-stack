@@ -180,8 +180,40 @@ evicted by a chat model.
 |-------|-----|
 | `qwen4-35b-a3b` | **Default chat pick**: sparse MoE, 3B of 35B active, vision, 128K ctx. ~80 tok/s |
 | `qwen3.8-27b` | Previous flagship: dense 27B, chat, vision, tool calling, thinking. ~20 tok/s |
-| `huihui-qwen4-35b-a3b-abliterated` | Abliterated Qwen4 (huihui, layers 3–31) — backs the **Unfiltered 4** workspace model. ~75 tok/s |
-| `huihui-qwen3.8-27b-abliterated` | Abliterated 27B — backs the older **Unfiltered** workspace model. Used to run away on code prompts; fixed by `reasoning_effort: "low"`, see `evals/RESULTS.md` |
+| `huihui-qwen4-35b-a3b-abliterated` | Abliterated Qwen4 (huihui, layers 3–31) — backs **Unfiltered 4** and **Unfiltered 4 (fast)**. ~75 tok/s |
+| `huihui-qwen3.8-27b-abliterated` | Abliterated 27B — backs **Unfiltered** and **Unfiltered (fast)**. Used to run away on code prompts; fixed by `reasoning_effort: "low"`, see `evals/RESULTS.md` |
+
+### Turning thinking off
+
+Each abliterated model is exposed twice, because reasoning can take longer than
+the answer: **Unfiltered 4** thinks first, **Unfiltered 4 (fast)** does not, and
+the same for the 27B pair. Switch in the model picker. Measured on the same
+coding prompt: 7.2s with 138 characters of reasoning against 7.2s with none on
+Qwen4, and 29.1s/413ch against 22.6s/0ch on the 27B — both produced working code.
+
+Thinking is on by default because it is worth real accuracy — on the eval suite
+the *base* models scored 96% against 83% (Qwen4) and 91% against 70% (27B) with
+thinking on versus off. Those runs were on the base models, not these
+abliterated ones, so treat them as the reason for the default rather than as a
+measurement of this pair. A hard prompt can cost 80s and 16k characters of
+reasoning, so reach for the fast variant when you want the answer now.
+
+Two things that are not the knob you want:
+
+- **`reasoning_effort` is advisory.** It injects a sentence asking for less
+  thinking and the model may ignore it — at `low`, Qwen4 still produced 16,542
+  characters of reasoning on one prompt. It also has no "off": these templates
+  accept `low`, `high` and `xhigh`, reject anything else with a 400, and accept
+  `"off"` while silently ignoring it. Only `enable_thinking: false` actually
+  turns reasoning off.
+- **Open WebUI's Advanced Params → Reasoning Effort** does reach the template,
+  so it works per-chat for `low`/`high`/`xhigh` — but by the point above it
+  cannot turn thinking off.
+
+`--reasoning-budget N` on the llama-server command line is the third option: a
+server-enforced token cap that closes the thinking tag and forces an answer.
+Not currently set on any model — it would need measuring against the eval suite
+before it goes in, since it truncates reasoning mid-thought.
 | `qwen3-coder-30b-a3b` | MoE coder for agents — 3B active, ~90 tok/s |
 | `inkling-2-mini` | 26B looped MoE. Short prompts only — ~37 tok/s prefill, see the config |
 | `deepseek-v4-pro-9b`, `ornith-1.5-9b` | Small 9B VL models |
