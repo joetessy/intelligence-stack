@@ -111,8 +111,13 @@ echo ""
 curl -sf --max-time 10 "http://127.0.0.1:9292/unload" >/dev/null 2>&1 || true
 for gguf in "$MODELS_DIR"/*.gguf; do
   stem="$(basename "$gguf" .gguf)"
-  [[ "$stem" == *.mmproj ]] && continue   # skip projector files
-  [[ "$stem" == *.dspark ]] && continue   # skip speculative-decoding draft heads
+  # Companion files, not standalone models. Loading one alone does not just
+  # fail, it SEGFAULTS: an MTP head is 18 tensors meant to be passed with
+  # --spec-draft-model next to its base model, so llama-server walks off the
+  # end looking for the rest. Naming is <base-stem>.<role>.gguf by convention.
+  [[ "$stem" == *.mmproj ]] && continue   # vision projectors
+  [[ "$stem" == *.dspark ]] && continue   # dSpark draft heads
+  [[ "$stem" == *.mtp ]] && continue      # multi-token-prediction heads
   check "$stem"
 done
 

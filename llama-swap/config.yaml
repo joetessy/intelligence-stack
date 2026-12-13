@@ -17,24 +17,44 @@
 #   ttl: 300 (globalTTL)     ← Ollama's 5-minute keep_alive
 #   bge-m3 + task model pinned (ttl 0, persistent group) ← pin-embeddings.sh
 #
-# Speed (2026-09-14, all numbers b10360 on M4 Max 48 GB):
+# Speed (RE-MEASURED 2026-12-13 on b13171, M4 Max 48 GB, ./bench-specdec.py).
+# These replace the 2026-09-14 b10360 figures, which the build move invalidated.
 #   --spec-type ngram-mod    Model-free speculative decoding: drafts from
 #                            n-grams already in the context, verified by the
 #                            model — lossless, nothing to download, no cost
 #                            when nothing matches. Pays off whenever the answer
 #                            repeats the prompt (code edits, rewrites, RAG
-#                            quotes, tool results echoed back):
+#                            quotes, tool results echoed back), and does
+#                            NOTHING otherwise — the free-form prose control
+#                            comes back at 0.96–0.99x, which is how you know
+#                            the test is measuring the real effect.
 #                              qwen3-coder-30b-a3b  rename-a-symbol task
-#                                88.9 → 308 tok/s (91% of drafts accepted)
-#                              qwen3.8-27b  same task 20 → 75 tok/s;
-#                                free-form prose unchanged (20.4 vs 20.3)
-#   MTP speculative decoding on qwen3.8-27b was TESTED AND REJECTED. The
-#   ggml-org MTP head (mtp-Qwen3.8-27B-Q4_0.gguf + --spec-type draft-mtp) gave
-#   13.3 tok/s at the default 3 drafts, 17.3 at 2, 21.0 at 1 with p-min 0.6 —
-#   against 20.3 tok/s plain (b10360, 600-token answer, thinking off). The
-#   hybrid Gated-DeltaNet layers make multi-token verification cost nearly
-#   per-token on Metal, so the drafts don't pay for themselves. Re-test after
-#   a llama.cpp upgrade before re-adding.
+#                                100.4 → 376.8 tok/s = 3.75x, 97% accepted
+#                                (was 88.9 → 308, 91%, on b10360)
+#                              qwen3.8-27b  same task
+#                                16.8 → 87.0 tok/s = 5.18x, 98.6% accepted
+#                                (was 20 → 75 on b10360)
+#   MTP on qwen3.8-27b: THE 2026-09 REJECTION NO LONGER HOLDS, and the entry
+#   below now enables it. On b10360 the ggml-org head gave 13.3 tok/s at the
+#   default 3 drafts against 20.3 plain — slower, blamed on the hybrid
+#   Gated-DeltaNet layers making multi-token verification cost nearly
+#   per-token on Metal. On b13171 the same head is a win, and stacking it with
+#   ngram-mod is better than either alone, because they cover different cases:
+#   ngram-mod only fires when the answer repeats the prompt, MTP drafts from
+#   the model so it also helps on fresh prose.
+#                              qwen3.8-27b median decode, off → on
+#                                            edit task      prose
+#                                ngram-mod   87.0  5.18x   17.5  0.96x
+#                                draft-mtp   33.9  2.27x   22.5  1.38x
+#                                BOTH        93.3  5.65x   25.0  1.63x
+#   Draft acceptance with both: 98.6% on the edit task, 50.3% on prose. The
+#   50% is not a failure — half of a free draft is still half the tokens.
+#   NOTE b13171 REMOVED --draft-n / --draft-max. The 2026-09 command no longer
+#   parses; the current names are --spec-draft-n-max / --spec-draft-n-min /
+#   --spec-draft-p-min, and --spec-type takes a comma-separated LIST.
+#   NOT done: the abliterated 27B has the same arch and would presumably take
+#   the same head, but ablating layers 3–31 may well cost draft acceptance and
+#   that is untested — measure before copying this there.
 #   -np 4                    The pipeline model gets parallel slots: batched
 #                            decode is nearly free on bandwidth-bound hardware,
 #                            and queued requests were hitting client 60 s
@@ -82,13 +102,12 @@ macros:
   # whisper-cpp, which needs 1.0.0, and whisper.cpp publishes no prebuilt macOS
   # binaries, so it would have to be built from source.
   #
-  # !! THE HEADER'S SPEED NUMBERS WERE MEASURED ON b10360 AND ARE NOW STALE. !!
-  # The ngram-mod figures (coder 88.9 -> 308 tok/s) and the MTP rejection both
-  # need re-measuring on the current build. Sanity check on a ~4.9K prompt with
-  # ornith-1.5-9b showed the move off brew is not a regression:
-  #   b12638  759.8 tok/s prefill, 64.5 tok/s decode
-  #   b10360  714.8 tok/s prefill, 66.0 tok/s decode
-  # but the tuned numbers themselves are still unverified.
+  # The header's speed numbers were re-measured on b13171 on 2026-12-13 with
+  # ./bench-specdec.py, which is re-runnable at the next build bump -- that is
+  # what this comment used to ask for. The move off brew was not a regression:
+  #   b12638  759.8 tok/s prefill, 64.5 tok/s decode   (~4.9K prompt,
+  #   b10360  714.8 tok/s prefill, 66.0 tok/s decode    ornith-1.5-9b)
+  # and ngram-mod came back stronger than the b10360 figures, not weaker.
   #
   # BUILD HISTORY, newest first. Bumping this is a one-line change per macro
   # because the build is self-contained -- that is the whole point of the
@@ -198,6 +217,12 @@ models:
   # recommended client-side sampling: instruct temp 0.7 / top-p 0.8 / top-k 20,
   # thinking temp 1.0 / top-p 0.95. Replaces qwen2.5-7b (GGUF kept in ~/models).
   # Needs the b10360 llama.cpp upgrade — b9650 predates the arch.
+  # ngram-mod + draft-mtp stacked: see the MTP block in the header. Costs 1.6 GB
+  # for the head on top of this model's 18 GB, and buys 5.65x on edit-shaped
+  # work and 1.63x on fresh prose. Drop `,draft-mtp` and the --spec-draft-model
+  # line to revert; ngram-mod alone still gives 5.18x on edits and nothing on
+  # prose. The head is model-specific -- it is the ggml-org one for the stock
+  # Qwen3.8-27B and will not transfer to another model.
   "qwen3.8-27b":
     macros:
       default_ctx: 32768
@@ -205,7 +230,8 @@ models:
       ${server-chat}
       -m ${models_dir}/qwen3.8-27b.gguf
       --mmproj ${models_dir}/qwen3.8-27b.mmproj.gguf
-      --spec-type ngram-mod
+      --spec-type ngram-mod,draft-mtp
+      --spec-draft-model ${models_dir}/qwen3.8-27b.mtp.gguf
     name: "Qwen3.8 27B (chat + vision)"
     description: "Flagship dense 27B VL — thinking mode, tool calling, image/video understanding"
 
