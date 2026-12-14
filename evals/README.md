@@ -101,6 +101,20 @@ one unlucky deterministic sample.
   exactly that reason. Every run now stamps its filler with a nonce, and
   `score.py` marks any row whose prompt came mostly from cache. Set
   `EVAL_NONCE` to pin the haystack when you *want* the cached path.
+- **Every call records the paging rate.** `swapin_rate`, `swapout_rate` and
+  `dirty` come from `vm_stat` counters sampled around the request, and a
+  contaminated call prints `[PAGING n/n/s]` inline. Timing taken while the host
+  is paging is noise: one task in an MTP comparison collapsed to 1.3 tok/s on
+  byte-identical output purely from memory pressure, which read as a cost of
+  the thing under test. Gate on the **rate**, not on `vm.swapusage used` —
+  macOS never returns swap once allocated, so occupancy marks a machine dirty
+  forever while saying nothing about the present moment.
+- **Comparing two configs needs counterbalanced order.** Back-to-back passes
+  are not comparable: the second inherits the first's pressure. Run the arms
+  ABBA (A, B, B, A) so each sits once early and once late, settle memory to a
+  floor between passes, and drop tasks that came back `dirty`. See the MTP
+  section in `RESULTS.md` for a worked example, including the wrong answer the
+  uncounterbalanced version produced.
 - **`evals/results/` is gitignored.** Raw runs are regenerable and would
   accumulate; the findings worth keeping live in `RESULTS.md`.
 

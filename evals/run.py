@@ -25,6 +25,7 @@ table.
 import argparse
 import json
 import re
+import subprocess
 import sys
 import time
 import urllib.error
@@ -38,6 +39,36 @@ import tasks as T  # noqa: E402
 BASE = "http://127.0.0.1:9292"
 DEFAULT_MODELS = ["qwen4-35b-a3b", "qwen3.8-27b"]
 RESULTS = Path(__file__).resolve().parent / "results"
+
+
+def _page_counters():
+    """Cumulative swapin/swapout page counts.
+
+    Sampled around every call so a task that ran while the host was paging is
+    visible in the record instead of silently inflating wall_s. This is the
+    same check bench-specdec.py gates on: what corrupts timing is the paging
+    RATE, not how much swap file is occupied (macOS never returns that).
+    """
+    out = subprocess.run(["vm_stat"], capture_output=True, text=True).stdout
+    si = int(re.search(r"Swapins:\s+(\d+)", out).group(1))
+    so = int(re.search(r"Swapouts:\s+(\d+)", out).group(1))
+    return si, so
+
+
+SWAP_RATE_LIMIT = 50  # pages/sec; above this a sample is marked dirty
+
+
+def _paging(pg0, wall):
+    """Paging rates observed across one call, plus a dirty flag."""
+    si, so = _page_counters()
+    w = max(wall, 0.001)
+    si_r = (si - pg0[0]) / w
+    so_r = (so - pg0[1]) / w
+    return {
+        "swapin_rate": round(si_r, 1),
+        "swapout_rate": round(so_r, 1),
+        "dirty": max(si_r, so_r) > SWAP_RATE_LIMIT,
+    }
 
 
 def post(path, payload, timeout):
@@ -72,6 +103,7 @@ def ask(model, prompt, max_tok, tools=None, thinking=True, effort=None, timeout=
     }
     if tools:
         body["tools"] = tools
+    pg0 = _page_counters()
     t0 = time.time()
     try:
         d = post("/v1/chat/completions", body, timeout)
@@ -85,6 +117,7 @@ def ask(model, prompt, max_tok, tools=None, thinking=True, effort=None, timeout=
             "wall_s": round(time.time() - t0, 2),
             "prompt_tokens": None,
             "completion_tokens": None,
+            **_paging(pg0, time.time() - t0),
         }
     except Exception as e:
         return {
@@ -96,6 +129,7 @@ def ask(model, prompt, max_tok, tools=None, thinking=True, effort=None, timeout=
             "wall_s": round(time.time() - t0, 2),
             "prompt_tokens": None,
             "completion_tokens": None,
+            **_paging(pg0, time.time() - t0),
         }
     wall = time.time() - t0
     ch = (d.get("choices") or [{}])[0]
@@ -122,6 +156,7 @@ def ask(model, prompt, max_tok, tools=None, thinking=True, effort=None, timeout=
         "prefill_tok_s": (
             round(tm["prompt_per_second"], 1) if tm.get("prompt_per_second") else None
         ),
+        **_paging(pg0, wall),
     }
 
 
@@ -209,6 +244,11 @@ def main():
                     f"{r['wall_s']:6.1f}s  in={r['prompt_tokens'] or 0:6d} "
                     f"out={r['completion_tokens'] or 0:5d} "
                     f"rsn={len(r['reasoning']):5d}ch  {note[:58]}"
+                    + (
+                        f"  [PAGING {r['swapin_rate']:.0f}/{r['swapout_rate']:.0f}/s]"
+                        if r.get("dirty")
+                        else ""
+                    )
                 )
                 fh.write(
                     json.dumps(
@@ -230,6 +270,13 @@ def main():
                             "prefilled": r.get("prefilled"),
                             "cached": r.get("cached"),
                             "prefill_tok_s": r.get("prefill_tok_s"),
+                            # Timing taken while the host was paging is noise.
+                            # Recorded per call so a comparison between two
+                            # runs can drop contaminated tasks instead of
+                            # attributing the slowdown to whatever changed.
+                            "swapin_rate": r.get("swapin_rate"),
+                            "swapout_rate": r.get("swapout_rate"),
+                            "dirty": r.get("dirty"),
                             "reasoning_chars": len(r["reasoning"]),
                             "content_chars": len(r["content"]),
                             "finish_reason": r["finish_reason"],

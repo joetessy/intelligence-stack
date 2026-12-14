@@ -52,9 +52,23 @@
 #   NOTE b13171 REMOVED --draft-n / --draft-max. The 2026-09 command no longer
 #   parses; the current names are --spec-draft-n-max / --spec-draft-n-min /
 #   --spec-draft-p-min, and --spec-type takes a comma-separated LIST.
-#   NOT done: the abliterated 27B has the same arch and would presumably take
-#   the same head, but ablating layers 3–31 may well cost draft acceptance and
-#   that is untested — measure before copying this there.
+#   The abliterated 27B takes the same head and gains MORE from it, measured
+#   2026-12-14 with evals/run.py over all 23 tasks, four passes counterbalanced
+#   ABBA (with-head, no-head, no-head, with-head) so neither arm owns the early
+#   slot. Median decode across the 18 tasks that were never contaminated by
+#   paging: 22.2 tok/s with the head against 12.6 without, 1.99x, and faster on
+#   17 of 18. Ablating layers 3–31 did not cost acceptance: 96.5–98.6%.
+#   Read the ABBA design as the correction it is. The first attempt ran no-head
+#   first and with-head second, so with-head inherited the pressure the first
+#   pass left and came out 18.0m against 13.8m — the opposite conclusion, from
+#   run order rather than from the head. What settles it is that even the
+#   CONTAMINATED with-head pass (5 tasks paging, one at 648/1587 pages/s) beat
+#   both clean no-head passes on every short task. run.py now samples the
+#   paging rate per call so a pass like that is visible instead of silent.
+#   Costs ~2.1 GB resident (21.8 -> 23.9 GB) and is NOT bit-exact on this
+#   model: 4 of 10 prose prompts diverge at synonym level from the no-head
+#   output, deterministically. Graded accuracy did not suffer (22/23 with the
+#   head against 21/23 without, both passes of each arm agreeing).
 #   -np 4                    The pipeline model gets parallel slots: batched
 #                            decode is nearly free on bandwidth-bound hardware,
 #                            and queued requests were hitting client 60 s
@@ -537,6 +551,11 @@ models:
   #              --mmproj ~/models/moondream.mmproj.gguf --image PIC -p "describe"
   # Replaced both huihui Qwen3.6 abliterated models (27B vision + 35B-A3B)
   # on 2026-08-16. Their GGUFs remain in ~/models until deleted.
+  # Borrows the stock 27B's MTP head — same architecture, and ablating layers
+  # 3–31 did not hurt draft acceptance. 1.99x median decode over the eval
+  # suite; see the MTP block in the header for the counterbalanced measurement
+  # and the two caveats (~2.1 GB resident, and not bit-exact on this model).
+  # Drop `,draft-mtp` and the --spec-draft-model line to revert.
   "huihui-qwen3.8-27b-abliterated":
     macros:
       default_ctx: 32768
@@ -544,7 +563,8 @@ models:
       ${server-chat}
       -m ${models_dir}/huihui-qwen3.8-27b-abliterated.gguf
       --mmproj ${models_dir}/huihui-qwen3.8-27b-abliterated.mmproj.gguf
-      --spec-type ngram-mod
+      --spec-type ngram-mod,draft-mtp
+      --spec-draft-model ${models_dir}/qwen3.8-27b.mtp.gguf
     name: "Huihui Qwen3.8 27B abliterated (vision)"
     description: "Abliterated Qwen3.8-27B VL — huihui-ai, replaces both 3.6 abliterated models"
 

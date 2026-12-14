@@ -160,8 +160,52 @@ second opinion available.
    unusable for RAG or document work; that is what Qwen4 is for.
 6. **Keep the base 27B.** It is a genuinely different model, not a slow copy —
    it won the reasoning category and reads constraints more carefully. The
-   16 GB abliterated 27B is the better deletion candidate, since the Qwen4
-   abliteration covers that use at 4x the speed.
+   abliterated 27B was the obvious deletion candidate when it ran at ~13 tok/s;
+   with the MTP head it decodes about twice as fast, which weakens that case
+   enough that it should not be deleted on speed grounds alone.
+
+## Using the suite as an A/B harness: the MTP head
+
+Re-run of the question the suite was first pointed at outside the model
+comparison — does the stock 27B's multi-token-prediction head help the
+abliterated 27B? Measured 2026-12-14, all 23 tasks, four passes in
+**ABBA order** (with-head, no-head, no-head, with-head) so each arm sits once
+early and once late and any monotonic drift cancels.
+
+| | pass 1 | pass 2 | pass 3 | pass 4 | mean |
+|---|---|---|---|---|---|
+| with-head | 898 s | — | — | 1338 s | **1118 s** |
+| no-head | — | 1474 s | 1574 s | — | 1524 s |
+
+Median decode over the 18 tasks never contaminated by paging: **22.2 tok/s with
+the head against 12.6 without, 1.99x**, faster on 17 of 18. Draft acceptance
+96.5–98.6%, so ablating layers 3–31 did not hurt drafting. Enabled on
+`huihui-qwen3.8-27b-abliterated` as a result.
+
+**This reverses an earlier result of mine, and the reversal is the point.** The
+first attempt ran no-head first and with-head second. With-head inherited the
+memory pressure the first pass left and came out 18.0 m against 13.8 m, with
+one task collapsing to 1.3 tok/s on byte-identical output. That is a run-order
+confound, not a measurement — `bench-specdec.py` alternates arms for exactly
+this reason and the eval runner did not. What makes the new direction safe to
+believe is not the ABBA means alone but that the **contaminated** with-head
+pass (5 tasks paging, one at 648/1587 pages/s) still beat both clean no-head
+passes on every short task.
+
+`run.py` now samples the swapin/swapout rate around every call and records
+`swapin_rate` / `swapout_rate` / `dirty` per task, printing `[PAGING n/n/s]`
+inline. Gate on the paging **rate**, never on swap-file occupancy: macOS never
+returns swap once allocated, so occupancy marks a machine dirty forever while
+saying nothing about whether it is paging right now.
+
+Two costs, both real. The head adds **~2.1 GB resident** (21.8 → 23.9 GB). And
+speculative decoding is **not bit-exact on this model** — 4 of 10 prose prompts
+diverge at synonym level from the no-head output, deterministically, so it is a
+systematic difference rather than sampling noise. Graded accuracy did not
+suffer: 22/23 with the head against 21/23 without, both passes of each arm
+agreeing. Those runs were at the template default `xhigh`, not the `low` the
+presets now send, so both failures are the runaway loop from finding 2 rather
+than a wrong answer.
 
 ## What this suite does not tell you
 
