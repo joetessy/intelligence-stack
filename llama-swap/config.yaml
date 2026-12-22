@@ -529,9 +529,17 @@ models:
     description: "Arabic-tuned 7B — pipeline model, 4 parallel slots"
 
   # ── Agentic coding model (MoE, tool-calling, 32K context) ─────────────────
-  # Purpose-built for coding agents (Aider / Cline / Continue). The model-level
-  # default_ctx override gives it 32K (vs the 16K chat default); --jinja (from
-  # server-chat) enables native tool/function calling.
+  # Purpose-built for coding agents; OpenCode is the stack's only one as of
+  # 2026-12-22 (Aider and Continue were uninstalled — both had been pointed at
+  # MLX-LM :5001 and Ollama, removed months earlier, so neither still worked).
+  # The model-level default_ctx override gives it 32K (vs the 16K chat
+  # default); --jinja (from server-chat) enables native tool/function calling.
+  # It emits no reasoning at all — enable_thinking is a no-op on its template —
+  # which is why it stays the agent default over qwen4-35b-a3b.
+  # Measured 2026-12-22 on fresh prompts with cache_n ~ 0, warm slot:
+  #   qwen3-coder-30b-a3b  ~100 tok/s     qwen4-35b-a3b  ~71 tok/s
+  # ngram-mod does NOT fire on novel generation (draft_n comes back null); the
+  # ~308 tok/s figure applies only to edits that echo code already in context.
   "qwen3-coder-30b-a3b":
     macros:
       default_ctx: 32768
@@ -540,7 +548,7 @@ models:
       -m ${models_dir}/qwen3-coder-30b-a3b.gguf
       --spec-type ngram-mod
     name: "Qwen3-Coder 30B-A3B (agentic coding)"
-    description: "MoE coder for Aider/Cline — native tool-calling, 32K context"
+    description: "MoE coder for OpenCode — native tool-calling, 32K context"
 
   # ── Vision models (chat + image; load the matching mmproj projector) ──────
   # NOTE: moondream is intentionally NOT served here. Its prompt template lived

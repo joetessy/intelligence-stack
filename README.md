@@ -320,26 +320,45 @@ Two point-and-click front-ends wrap the `ocr` and `sheet2mscz` CLIs:
 
 ---
 
-## Coding agents (Aider / Cline / Continue)
+## Coding agent (OpenCode)
 
-The local model endpoints are OpenAI-compatible, so any coding agent can drive
-them — no cloud, no API bills, fully offline:
+OpenCode is the stack's coding agent. Aider and Continue were uninstalled on
+2026-12-22 — both had been configured against MLX-LM `:5001` and Ollama, engines
+removed on 2026-09-14 and 2026-06-15, so neither had worked for months. Their
+configs and Continue's chat sessions are archived under
+`~/Documents/intelligence-stack-backups/retired-coding-agents-20261222/`.
 
-- **llama-swap** — `http://localhost:9292/v1`, model `qwen3-coder-30b-a3b`
-  (Qwen3-Coder 30B-A3B MoE). Tuned for agentic work: native **tool/function
-  calling** (`--jinja`), a **32K** context, and n-gram speculative decoding
-  (edits that echo existing code decode at ~300 tok/s).
+Config: `~/.config/opencode/opencode.jsonc`, pointed at
+`http://127.0.0.1:9292/v1` with no API key. Five models are declared; switch
+with `--model local/<name>`:
 
-**Aider** (CLI, git-native):
+| name | model | context | notes |
+|------|-------|---------|-------|
+| `coder` *(default)* | `qwen3-coder-30b-a3b` | 32K | ~100 tok/s, no reasoning |
+| `qwen4-long` | `qwen4-35b-a3b` | **128K** | ~71 tok/s, thinking forced off |
+| `chat-27b` | `qwen3.8-27b` | 32K | dense + vision, ~20 tok/s |
+| `ornith-9b`, `deepseek-9b` | 9B VL | 32K | vision and one-shot questions |
 
 ```bash
-export OPENAI_API_BASE=http://localhost:9292/v1
-export OPENAI_API_KEY=local                         # any non-empty string
-aider --model openai/qwen3-coder-30b-a3b
+opencode                                   # TUI in the current directory
+opencode run "add a docstring to foo()"    # one-shot; prompt is positional
+opencode run --model local/qwen4-long "summarize every file in src/"
 ```
 
-**Cline / Continue** (VS Code): add an *OpenAI-compatible* provider with base
-URL `http://localhost:9292/v1`, any API key, model `qwen3-coder-30b-a3b`.
+**Why `coder` is the default rather than the newer Qwen4.** Measured
+2026-12-22 on fresh prompts (`cache_n` ~ 0): the coder decodes at ~100 tok/s
+against Qwen4's ~71, and it emits no reasoning at all, because
+`enable_thinking` is a no-op on its chat template. Qwen4's template defaults
+reasoning effort to high, and reasoning shares the output budget with the
+answer — a 900-token budget produced 3,507 characters of reasoning and **zero
+content**, `finish_reason=length`. In an agent loop that is a turn that returns
+nothing, which is why `qwen4-long` pins `enable_thinking: false` in its
+per-model `body`. Reach for it when 32K is the binding constraint, not for
+speed.
+
+Per-model `body` is plumbed straight into the request. Verified by running one
+prompt twice with `--thinking`: an `enable_thinking: true` probe printed
+thinking blocks, `qwen4-long` printed none.
 
 Reality check: a 4-bit 30B coder is genuinely useful for scoped edits,
 refactors, and test generation, but trails frontier models on large multi-file
