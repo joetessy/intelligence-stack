@@ -12,6 +12,10 @@ CYAN='\033[0;36m'
 DIM='\033[2m'
 RESET='\033[0m'
 
+# Resolve the repo even when status.sh is invoked through a symlink or from
+# another directory, so the config-symlink check compares against the right path.
+REPO_ROOT="$(cd "$(dirname "$(readlink "${BASH_SOURCE[0]}" || echo "${BASH_SOURCE[0]}")")" && pwd)"
+
 ok() { echo -e "  ${GREEN}●${RESET} $1"; }
 fail() { echo -e "  ${RED}●${RESET} $1"; }
 warn() { echo -e "  ${YELLOW}●${RESET} $1"; }
@@ -50,6 +54,32 @@ else
     fail "whisper.cpp STT (port 8765, HTTP ${WHISPER_CODE:-no response})"
     echo -e "    ${DIM}launchctl kickstart -k gui/\$(id -u)/com.intelligence-stack.whisper${RESET}"
 fi
+echo ""
+
+# ---------------------------------------------------------------------------
+# Config-as-code symlinks — a broken one is silent until the tool misbehaves
+# ---------------------------------------------------------------------------
+echo -e "${BOLD}Config symlinks${RESET} ${DIM}(repo file linked into place)${RESET}"
+check_link() {
+    # $1 = link path, $2 = expected target, $3 = label
+    if [ ! -L "$1" ]; then
+        if [ -e "$1" ]; then
+            fail "$3 ${DIM}(real file, not a link — repo copy is NOT in use)${RESET}"
+        else
+            fail "$3 ${DIM}(missing)${RESET}"
+            echo -e "    ${DIM}ln -s $2 $1${RESET}"
+        fi
+    elif [ "$(readlink "$1")" != "$2" ]; then
+        fail "$3 ${DIM}(points at $(readlink "$1"))${RESET}"
+    elif [ ! -e "$2" ]; then
+        fail "$3 ${DIM}(dangling — target missing)${RESET}"
+    else
+        ok "$3"
+    fi
+}
+check_link "$HOME/.config/opencode/opencode.jsonc" \
+           "$REPO_ROOT/opencode/opencode.jsonc" \
+           "opencode.jsonc ${DIM}(OpenCode models + endpoint)${RESET}"
 echo ""
 
 # ---------------------------------------------------------------------------

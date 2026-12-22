@@ -328,9 +328,22 @@ removed on 2026-09-14 and 2026-06-15, so neither had worked for months. Their
 configs and Continue's chat sessions are archived under
 `~/Documents/intelligence-stack-backups/retired-coding-agents-20261222/`.
 
-Config: `~/.config/opencode/opencode.jsonc`, pointed at
-`http://127.0.0.1:9292/v1` with no API key. Five models are declared; switch
-with `--model local/<name>`:
+Config lives in the repo at `opencode/opencode.jsonc` and is **symlinked** to
+`~/.config/opencode/opencode.jsonc`, the path OpenCode reads — the same pattern
+as `bin/llm`. Editing either path edits the same file, so the measurements in
+its comments are version-controlled rather than stranded in a dotfile. Only the
+config is linked: `service.json` next to it is runtime state OpenCode writes
+itself and stays local. `status.sh` checks the link and prints the `ln -s` to
+repair it, because a config that has quietly reverted to a real file looks
+exactly like a working one until a model goes missing.
+
+```bash
+ln -s "$PWD/opencode/opencode.jsonc" ~/.config/opencode/opencode.jsonc
+opencode reload      # tell the running background service to re-read it
+```
+
+It points at `http://127.0.0.1:9292/v1` with no API key. Five models are
+declared; switch with `--model local/<name>`:
 
 | name | model | context | notes |
 |------|-------|---------|-------|
@@ -376,6 +389,7 @@ work, a frontier model for the hard changes.
 | `docker-compose.yml` | Docker service definitions |
 | `searxng/settings.yml` | SearXNG engines, timeouts, proxy config |
 | `llama-swap/config.yaml` | llama.cpp models served + hot-swap/pin policy — the source of truth for what's available on :9292 |
+| `opencode/opencode.jsonc` | OpenCode's models and endpoint — symlinked to `~/.config/opencode/opencode.jsonc`, so the repo copy is the live file |
 | `bin/llm` | `ollama run`-style CLI (symlinked to `~/.local/bin/llm`) |
 | `ocr/` | Unlimited-OCR tool: `setup.sh` (Py3.12 venv + model), `ocr.py` (CLI), pinned `requirements.txt` |
 | `bin/ocr` | `ocr`-style CLI for Unlimited-OCR document parsing (symlink to `~/.local/bin/ocr`) |

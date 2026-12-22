@@ -1,0 +1,137 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+
+  // Default model. qwen3-coder-30b-a3b is the agentic coder: MoE, purpose-built
+  // for tool-calling harnesses, and llama-swap serves it with --jinja (native
+  // tool calls). It also emits no reasoning at all -- enable_thinking is a
+  // no-op on its template -- which is what you want in an agent loop.
+  //
+  // Measured 2026-12-22 on fresh prompts (cache_n ~ 0), warm slot:
+  //   qwen3-coder-30b-a3b   ~100 tok/s   32K ctx
+  //   qwen4-35b-a3b          ~71 tok/s  128K ctx
+  // The coder's headline "308 tok/s" is real but only when ngram-mod can draft
+  // the answer from the prompt, i.e. edits that echo existing code. On novel
+  // generation draft_n comes back null and ~100 tok/s is the honest figure.
+  "model": "local/coder",
+
+  "providers": {
+    // llama-swap, the stack's single OpenAI-compatible endpoint. It hot-swaps
+    // llama-server instances behind one URL, so switching model here triggers a
+    // cold load upstream (~18 s for a 27B) and unloads the previous one after
+    // globalTTL (30 min idle). No apiKey: the endpoint has no auth.
+    //   config: ~/Projects/intelligence-stack/llama-swap/config.yaml
+    //   models: curl -s http://127.0.0.1:9292/v1/models
+    "local": {
+      "name": "llama-swap (local)",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "http://127.0.0.1:9292/v1"
+      },
+      "models": {
+        // ── Agentic coding (default) ──────────────────────────────────────
+        // ctx 32768 is the llama-server total; this model has no -np, so the
+        // whole window is one slot.
+        "coder": {
+          "modelID": "qwen3-coder-30b-a3b",
+          "capabilities": {
+            "tools": true,
+            "input": ["text"],
+            "output": ["text"]
+          },
+          "limit": {
+            "context": 32768,
+            "output": 8192
+          }
+        },
+
+        // ── Long context (reach for this when 32K is the problem) ─────────
+        // Qwen4-35B-A3B: 128K window, ~30% slower decode than the coder. Only
+        // ~10 of its 41 layers use full attention and the rest are recurrent
+        // with fixed state, so 128K costs 2.68 GB of KV -- cheap enough to
+        // serve, but weaker at exact recall from deep in the window than a
+        // full-attention model. Good for "read all of this", less so for
+        // "find the one line that says X".
+        //
+        // `body` is NOT decoration. This model's template defaults reasoning
+        // effort to high, and measured 2026-12-22 a 900-token budget produced
+        // 3507 chars of reasoning and ZERO content, finish_reason=length.
+        // Reasoning shares the output budget with the answer, so in an agent
+        // loop that is a turn which returns nothing. enable_thinking:false is
+        // the only switch that actually stops it -- reasoning_effort is
+        // advisory and its "off" value is rejected alongside enable_thinking.
+        "qwen4-long": {
+          "modelID": "qwen4-35b-a3b",
+          "capabilities": {
+            "tools": true,
+            "input": ["text", "image"],
+            "output": ["text"]
+          },
+          "body": {
+            "chat_template_kwargs": {
+              "enable_thinking": false
+            }
+          },
+          "limit": {
+            "context": 131072,
+            "output": 16384
+          }
+        },
+
+        // ── Flagship chat + vision ────────────────────────────────────────
+        // Dense 27B VL, ~20 tok/s. Kept because dense and MoE fail differently,
+        // not because it is fast. Its template defaults reasoning effort to
+        // xhigh, which is what makes it loop on code prompts, so thinking is
+        // pinned off here the same way.
+        "chat-27b": {
+          "modelID": "qwen3.8-27b",
+          "capabilities": {
+            "tools": true,
+            "input": ["text", "image"],
+            "output": ["text"]
+          },
+          "body": {
+            "chat_template_kwargs": {
+              "enable_thinking": false
+            }
+          },
+          "limit": {
+            "context": 32768,
+            "output": 8192
+          }
+        },
+
+        // ── 9B vision-language models (added 2026-11-19) ──────────────────
+        // Both are qwen3_5-arch VL at Q4_K_M (5.8 GB each). Tool-calling
+        // reliability at 9B is the weak link in any harness that requires
+        // native tool calls -- if these loop or stall on tool use, that is the
+        // cause, not the endpoint. They are here for vision and for cheap
+        // one-shot questions, not for driving an agent loop.
+        "ornith-9b": {
+          "modelID": "ornith-1.5-9b",
+          "capabilities": {
+            "tools": true,
+            "input": ["text", "image"],
+            "output": ["text"]
+          },
+          "limit": {
+            "context": 32768,
+            "output": 8192
+          }
+        },
+
+        "deepseek-9b": {
+          "modelID": "deepseek-v4-pro-9b",
+          "capabilities": {
+            "tools": true,
+            "input": ["text", "image"],
+            "output": ["text"]
+          },
+          "limit": {
+            "context": 32768,
+            "output": 8192
+          }
+        }
+      }
+    }
+  }
+}
