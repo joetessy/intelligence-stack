@@ -87,7 +87,21 @@ globalTTL: 1800                # default: unload a model after 30 min idle.
                                # session paid it again. 30 min keeps the
                                # current model warm across a working session.
 sendLoadingState: true         # stream load progress (reasoning_content) on cold
-                               # swaps so clients see feedback, not a frozen spinner
+                               # swaps so clients see feedback, not a frozen spinner.
+                               # Clients render it as a thinking block, so a
+                               # "Thought for 8 seconds" that contains nothing but
+                               # the llama-swap banner means the model restarted.
+#
+# HAZARD: the launchd job runs llama-swap with --watch-config, so SAVING THIS FILE
+# RESTARTS THE RUNNING MODEL AND KILLS ANY REQUEST IN FLIGHT. In Open WebUI that
+# surfaces as a reply containing only the loading banner and no answer, because
+# llama-swap had already streamed the banner as reasoning_content before the
+# upstream died; the log shows `reloading configuration` then `exited prematurely`
+# then `status=500` on /v1/chat/completions. Diagnosed 2026-12-22 after exactly
+# that was mistaken for a model bug. It is NOT a per-message reload: three
+# consecutive messages with no edit in between showed no banner and ran 3.7s then
+# 1.2s, 1.2s. Edit this file when nobody is mid-conversation, or drop
+# --watch-config from the plist and reload deliberately.
 
 macros:
   models_dir: "${env.HOME}/models"
